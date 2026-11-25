@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>B1 Deutsch — Lembar Jawaban &amp; Penilaian Goethe</title>
+  <meta
+    name="description"
+    content="Website responsif untuk menjawab dan mengoreksi soal Lesen dan Hören bahasa Jerman level B1 dengan penilaian standar Goethe."
+  />
+  <link rel="stylesheet" href="styles.css" />
+  <script defer src="data.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <div class="brand">
+          <div class="brand-badge" aria-hidden="true">B1</div>
+          <div>
+            <h1 class="brand-title">Goethe B1 — Lembar Jawaban</h1>
+            <p class="brand-subtitle">Lesen &amp; Hören • Penilaian Standar Goethe</p>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <div class="timer-widget" aria-label="Timer ujian">
+            <button
+              type="button"
+              id="timer-mode-btn"
+              class="btn-icon-text"
+              title="Ubah mode timer (Hitung Mundur / Stopwatch)"
+            >
+              <span id="timer-mode-label">Mundur</span>
+            </button>
+            <span id="timer-display" class="timer-display">65:00</span>
+            <button
+              type="button"
+              id="timer-toggle-btn"
+              class="btn-sm btn-primary-soft"
+              aria-label="Mulai atau jeda timer"
+            >
+              Mulai
+            </button>
+            <button
+              type="button"
+              id="timer-reset-btn"
+              class="btn-sm btn-ghost"
+              title="Reset timer"
+              aria-label="Reset timer"
+            >
+              ↺
+            </button>
+          </div>
+
+          <button
+            type="button"
+            id="theme-toggle-btn"
+            class="btn-icon"
+            title="Ganti tema Terang / Gelap"
+            aria-label="Ganti tema Terang atau Gelap"
+          >
+            <span id="theme-icon" aria-hidden="true">🌙</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Primary Navigation Tabs -->
+      <nav class="main-nav" aria-label="Navigasi modul">
+        <div class="container main-nav-inner">
+          <button
+            type="button"
+            class="nav-tab is-active"
+            data-view="lesen"
+            aria-current="page"
+          >
+            <span>Lesen</span>
+            <span class="nav-pill" id="nav-count-lesen">0/30</span>
+          </button>
+          <button type="button" class="nav-tab" data-view="horen">
+            <span>Hören</span>
+            <span class="nav-pill" id="nav-count-horen">0/30</span>
+          </button>
+          <button type="button" class="nav-tab" data-view="tabel">
+            <span>Tabel Nilai</span>
+          </button>
+          <button type="button" class="nav-tab" data-view="riwayat">
+            <span>Riwayat</span>
+            <span class="nav-pill" id="nav-count-history">0</span>
+          </button>
+        </div>
+      </nav>
+    </header>
+
+    <!-- Main Content -->
+    <main class="container main-content">
+      <!-- Exam View (Lesen / Hören) -->
+      <section id="exam-view" class="view-section">
+        <!-- Test Metadata & Mode Bar -->
+        <div class="exam-toolbar card">
+          <div class="exam-meta-row">
+            <div class="test-name-wrap">
+              <label for="test-title-input" class="field-label">Nama Latihan / Paket Soal</label>
+              <input
+                type="text"
+                id="test-title-input"
+                class="text-input"
+                placeholder="Contoh: Modelltest 1 / Übungssatz 2"
+                maxlength="60"
+              />
+            </div>
+
+            <div class="mode-switcher" role="tablist" aria-label="Mode lembar">
+              <button
+                type="button"
+                class="mode-btn is-active"
+                data-mode="answer"
+                role="tab"
+                aria-selected="true"
+              >
+                1. Jawab Soal
+              </button>
+              <button
+                type="button"
+                class="mode-btn"
+                data-mode="key"
+                role="tab"
+                aria-selected="false"
+              >
+                2. Kunci Jawaban
+              </button>
+              <button
+                type="button"
+                class="mode-btn"
+                data-mode="result"
+                role="tab"
+                aria-selected="false"
+              >
+                3. Hasil &amp; Nilai
+              </button>
+            </div>
+          </div>
+
+          <!-- Progress & Quick Actions -->
+          <div class="progress-row">
+            <div class="progress-info">
+              <span id="progress-label" class="progress-label">Terjawab: 0 / 30</span>
+              <span id="key-progress-label" class="key-progress-label">Kunci terisi: 0 / 30</span>
+            </div>
+            <div class="progress-track" aria-hidden="true">
+              <div id="progress-fill" class="progress-fill" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <!-- Teil Quick Jump Pills -->
+          <div id="teil-jump-bar" class="teil-jump-bar" aria-label="Lompat ke bagian soal"></div>
+        </div>
+
+        <!-- Two-Column Workspace on Desktop -->
+        <div class="workspace-grid">
+          <div class="workspace-main">
+            <!-- Lock Banner (shown after Cek Nilai) -->
+            <div id="locked-banner" class="card locked-banner is-hidden" role="status">
+              <div class="locked-banner-text">
+                <strong>🔒 Jawaban Terkunci</strong>
+                <p>
+                  Timer telah dihentikan dan jawaban tidak bisa diubah setelah cek nilai. Kamu masih
+                  bisa mengisi kunci jawaban atau memilih mengerjakan ulang.
+                </p>
+              </div>
+              <div class="locked-banner-actions">
+                <button type="button" id="retake-from-banner-btn" class="btn btn-primary">
+                  Kerjakan Ulang
+                </button>
+                <button type="button" id="view-result-from-banner-btn" class="btn btn-outline">
+                  Lihat Nilai
+                </button>
+              </div>
+            </div>
+
+            <!-- YouTube Player Card (Hören only) -->
+            <div id="youtube-card" class="card youtube-card is-hidden">
+              <div class="youtube-header">
+                <div>
+                  <h2 class="section-subtitle">Audio / Video YouTube (Hören)</h2>
+                  <p class="muted-text">
+                    Tempel link YouTube latihan Hören untuk memutar audio sambil menjawab soal.
+                  </p>
+                </div>
+                <button type="button" id="toggle-youtube-body-btn" class="btn-sm btn-ghost">
+                  Sembunyikan
+                </button>
+              </div>
+
+              <div id="youtube-body" class="youtube-body">
+                <div class="youtube-input-row">
+                  <input
+                    type="url"
+                    id="youtube-url-input"
+                    class="text-input"
+                    placeholder="Contoh: https://www.youtube.com/watch?v=... atau https://youtu.be/..."
+                  />
+                  <div class="youtube-btn-group">
+                    <button type="button" id="load-youtube-btn" class="btn btn-primary">
+                      Muat Video
+                    </button>
+                    <button type="button" id="clear-youtube-btn" class="btn btn-outline">
+                      Hapus
+                    </button>
+                  </div>
+                </div>
+
+                <p id="youtube-feedback" class="paste-feedback" role="status" aria-live="polite"></p>
+
+                <div id="youtube-file-warning" class="info-callout is-hidden">
+                  Halaman dibuka langsung dari file lokal (<code>file://</code>). YouTube memblokir
+                  pemutar tertanam pada mode ini — buka lewat <code>http://localhost</code> atau
+                  hosting <code>https://</code>, atau klik tombol <strong>Buka di YouTube</strong>.
+                </div>
+
+                <div id="youtube-player-wrap" class="youtube-player-wrap is-hidden">
+                  <div class="youtube-aspect">
+                    <div id="yt-player-host"></div>
+                  </div>
+                  <div class="youtube-player-actions">
+                    <button type="button" id="yt-jump-end-btn" class="btn-sm btn-secondary">
+                      ⏩ Lompat ke Akhir (-25 dtk)
+                    </button>
+                    <button type="button" id="yt-scan-screen-btn" class="btn-sm btn-primary">
+                      📸 Scan Layar Akhir Video
+                    </button>
+                    <a
+                      id="yt-open-external-link"
+                      href="#"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="btn-sm btn-outline link-btn"
+                    >
+                      Buka di YouTube ↗
+                    </a>
+                    <button type="button" id="yt-go-to-scan-btn" class="btn-sm btn-primary-soft">
+                      Upload Foto Kunci →
+                    </button>
+                  </div>
+                  <p id="yt-auto-status" class="paste-feedback" role="status" aria-live="polite"></p>
+                  <p class="youtube-note">
+                    <strong>Cara otomatis dari video:</strong> Saat memuat link, sistem memeriksa
+                    deskripsi/subtitle video. Jika kunci jawaban muncul sebagai gambar di akhir video,
+                    klik <strong>Lompat ke Akhir</strong> lalu klik <strong>Scan Layar Akhir Video</strong>
+                    (di laptop) atau screenshot lalu unggah di <strong>Upload Foto Kunci</strong> (di HP)
+                    agar 30 kunci otomatis terisi!
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <!-- Quick Paste & Camera OCR Key Panel (shown only in Key mode) -->
+            <div id="paste-key-card" class="card paste-key-card is-hidden">
+              <div class="paste-key-header">
+                <div>
+                  <h2 class="section-subtitle">Isi Kunci Jawaban Otomatis (Kamera / Tempel Teks)</h2>
+                  <p class="muted-text">
+                    Foto/unggah gambar kunci jawaban untuk dibaca otomatis (OCR), atau tempel teks
+                    daftar kunci sekaligus (<code>R F A B ...</code> / <code>1. R 2. F ...</code>).
+                  </p>
+                </div>
+                <button type="button" id="toggle-paste-help" class="btn-sm btn-ghost">
+                  Contoh Format
+                </button>
+              </div>
+
+              <!-- Camera / Photo OCR Section -->
+              <div class="ocr-panel">
+                <div class="ocr-actions-row">
+                  <button type="button" id="open-camera-btn" class="btn btn-secondary">
+                    📷 Buka Kamera
+                  </button>
+                  <button type="button" id="scan-screen-btn" class="btn btn-secondary">
+                    🖥️ Tangkap Layar / Tab
+                  </button>
+                  <label class="btn btn-outline file-upload-label" for="ocr-file-input">
+                    🖼️ Foto / Pilih Gambar
+                  </label>
+                  <input
+                    type="file"
+                    id="ocr-file-input"
+                    accept="image/*"
+                    capture="environment"
+                    class="sr-only"
+                  />
+                </div>
+
+                <div id="ocr-env-warning" class="info-callout is-hidden">
+                  Mode <code>file://</code> terdeteksi: kamera langsung &amp; worker OCR di Chrome
+                  memerlukan akses lewat <code>http://localhost</code> atau <code>https://</code>
+                  (serta koneksi internet untuk mengunduh mesin OCR).
+                </div>
+
+                <div id="camera-box" class="camera-box is-hidden">
+                  <video id="camera-video" class="camera-video" autoplay playsinline muted></video>
+                  <div class="camera-controls">
+                    <button type="button" id="capture-photo-btn" class="btn btn-primary">
+                      Ambil Foto &amp; Scan Kunci
+                    </button>
+                    <button type="button" id="close-camera-btn" class="btn btn-outline">
+                      Tutup Kamera
+                    </button>
+                  </div>
+                </div>
+
+                <canvas id="ocr-canvas" class="is-hidden"></canvas>
+
+                <div id="ocr-preview-wrap" class="ocr-preview-wrap is-hidden">
+                  <img id="ocr-preview-img" class="ocr-preview-img" alt="Pratinjau foto kunci jawaban" />
+                  <div class="ocr-status-col">
+                    <div id="ocr-status-text" class="ocr-status-text" role="status" aria-live="polite">
+                      Siap memindai gambar...
+                    </div>
+                    <p class="muted-text" style="font-size: 0.78rem;">
+                      Tips: Pastikan daftar nomor 1–30 terang, tegak, dan tidak terpotong agar OCR akurat.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div id="paste-help-box" class="paste-help-box is-hidden">
+                <p><strong>Contoh Lesen:</strong></p>
+                <code>R F R F R F A B C A B C A B C D E F 0 J N J N J N J A B C A</code>
+                <p><strong>Contoh Hören:</strong></p>
+                <code>R A F B R C F A R B A B C A B R F R F R F R A B C A B C A B</code>
+              </div>
+              <div class="paste-input-row">
+                <textarea
+                  id="paste-key-textarea"
+                  class="textarea-input"
+                  rows="3"
+                  placeholder="Hasil scan OCR atau tempel manual 30 kunci jawaban di sini (misal: 1. R 2. F ... atau R F A B ...)"
+                ></textarea>
+                <div class="paste-btn-col">
+                  <button type="button" id="apply-paste-key-btn" class="btn btn-primary">
+                    Terapkan Kunci
+                  </button>
+                  <button type="button" id="clear-key-btn" class="btn btn-danger-soft">
+                    Hapus Kunci
+                  </button>
+                </div>
+              </div>
+              <p id="paste-feedback" class="paste-feedback" role="status" aria-live="polite"></p>
+            </div>
+
+            <!-- Result Summary Card (shown in Result mode) -->
+            <div id="result-panel" class="is-hidden"></div>
+
+            <!-- Question Sections Container -->
+            <div id="questions-container" class="questions-container"></div>
+          </div>
+
+          <!-- Sticky Summary Sidebar (Desktop) / Summary Card -->
+          <aside class="workspace-sidebar" aria-label="Ringkasan progres">
+            <div class="card sidebar-card">
+              <div class="sidebar-header">
+                <h2 id="sidebar-module-title" class="sidebar-title">Lesen B1</h2>
+                <span id="sidebar-mode-badge" class="badge badge-neutral">Mode Jawab</span>
+              </div>
+
+              <div class="sidebar-stats">
+                <div class="stat-box">
+                  <span class="stat-label">Jawaban</span>
+                  <strong id="sidebar-answered" class="stat-value">0 / 30</strong>
+                </div>
+                <div class="stat-box">
+                  <span class="stat-label">Kunci</span>
+                  <strong id="sidebar-keys" class="stat-value">0 / 30</strong>
+                </div>
+              </div>
+
+              <div id="sidebar-live-score" class="sidebar-live-score is-hidden">
+                <div class="live-score-top">
+                  <span>Nilai Sementara</span>
+                  <strong id="sidebar-nilai-value">0</strong>
+                </div>
+                <div class="live-score-sub">
+                  <span id="sidebar-correct-count">0 / 30 benar</span>
+                  <span id="sidebar-predikat-badge" class="badge">Nicht bestanden</span>
+                </div>
+              </div>
+
+              <div class="sidebar-actions">
+                <button type="button" id="sidebar-check-btn" class="btn btn-primary btn-block">
+                  Lihat Hasil &amp; Nilai
+                </button>
+                <button type="button" id="sidebar-retake-btn" class="btn btn-primary-soft btn-block is-hidden">
+                  Kerjakan Ulang
+                </button>
+                <button type="button" id="sidebar-save-btn" class="btn btn-secondary btn-block">
+                  Simpan ke Riwayat
+                </button>
+                <button type="button" id="sidebar-copy-btn" class="btn btn-outline btn-block">
+                  Salin Ringkasan
+                </button>
+                <button type="button" id="sidebar-reset-answers-btn" class="btn btn-danger-soft btn-block">
+                  Reset Jawaban
+                </button>
+              </div>
+
+              <div class="sidebar-guide">
+                <h3>Patokan Goethe B1</h3>
+                <ul>
+                  <li><span class="dot dot-pass"></span> <strong>18–30 benar</strong>: Lulus (≥ 60)</li>
+                  <li><span class="dot dot-target"></span> <strong>23–25 benar</strong>: Target aman</li>
+                  <li><span class="dot dot-fail"></span> <strong>0–17 benar</strong>: Tidak lulus</li>
+                </ul>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- Score Table View -->
+      <section id="tabel-view" class="view-section is-hidden">
+        <div class="card section-card">
+          <div class="section-header">
+            <div>
+              <h2 class="section-title">Tabel Penilaian Standar Goethe B1</h2>
+              <p class="muted-text">
+                Konversi jumlah jawaban benar (0–30) menjadi nilai (0–100) dan predikat resmi Goethe.
+              </p>
+            </div>
+          </div>
+
+          <div class="summary-callouts">
+            <div class="callout callout-pass">
+              <span class="callout-label">Lulus (Bestanden)</span>
+              <strong class="callout-value">18 – 30 benar</strong>
+              <span class="callout-sub">Nilai 60 – 100</span>
+            </div>
+            <div class="callout callout-target">
+              <span class="callout-label">Target Aman Latihan</span>
+              <strong class="callout-value">23 – 25 benar</strong>
+              <span class="callout-sub">Nilai 77 – 83</span>
+            </div>
+            <div class="callout callout-fail">
+              <span class="callout-label">Tidak Lulus (Nicht bestanden)</span>
+              <strong class="callout-value">0 – 17 benar</strong>
+              <span class="callout-sub">Nilai 0 – 57</span>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="score-table">
+              <thead>
+                <tr>
+                  <th>Jawaban Benar</th>
+                  <th>Nilai</th>
+                  <th>Predikat</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="score-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- History View -->
+      <section id="riwayat-view" class="view-section is-hidden">
+        <div class="card section-card">
+          <div class="section-header history-header">
+            <div>
+              <h2 class="section-title">Riwayat Latihan</h2>
+              <p class="muted-text">
+                Semua hasil latihan disimpan otomatis di browser perangkat ini.
+              </p>
+            </div>
+            <button type="button" id="clear-history-btn" class="btn btn-danger-soft">
+              Hapus Semua Riwayat
+            </button>
+          </div>
+
+          <div id="history-list" class="history-list"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Mobile Sticky Bottom Action Bar -->
+    <div id="mobile-bottom-bar" class="mobile-bottom-bar" aria-label="Aksi cepat">
+      <div class="mobile-bottom-info">
+        <strong id="mobile-progress-text">0/30</strong>
+        <span id="mobile-sub-text">terjawab</span>
+      </div>
+      <div class="mobile-bottom-actions">
+        <button type="button" id="mobile-mode-toggle-btn" class="btn-sm btn-outline">
+          Kunci
+        </button>
+        <button type="button" id="mobile-check-btn" class="btn-sm btn-primary">
+          Cek Nilai
+        </button>
+      </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </div>
+</body>
+</html>
+
