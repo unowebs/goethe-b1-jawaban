@@ -12,7 +12,10 @@
   let serverCheckPromise = null;
 
   function detectLocalServer() {
-    if (window.location.protocol === "file:") {
+    if (
+      window.location.protocol === "file:" ||
+      window.location.hostname.endsWith(".github.io")
+    ) {
       return Promise.resolve(false);
     }
     if (serverCheckPromise) return serverCheckPromise;
@@ -119,6 +122,7 @@
   };
 
   // Camera & OCR State
+  const canScreenCapture = Boolean(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
   let cameraStream = null;
   let tesseractPromise = null;
   let ocrBusy = false;
@@ -172,6 +176,7 @@
     pasteHelpBox: document.getElementById("paste-help-box"),
     openCameraBtn: document.getElementById("open-camera-btn"),
     scanScreenBtn: document.getElementById("scan-screen-btn"),
+    ocrFileLabel: document.getElementById("ocr-file-label"),
     ocrFileInput: document.getElementById("ocr-file-input"),
     ocrEnvWarning: document.getElementById("ocr-env-warning"),
     cameraBox: document.getElementById("camera-box"),
@@ -534,6 +539,7 @@
   async function openCamera() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       // Pada HP lewat HTTP Wi-Fi, langsung buka aplikasi kamera bawaan lewat input capture
+      el.ocrFileInput.setAttribute("capture", "environment");
       el.ocrFileInput.click();
       return;
     }
@@ -547,6 +553,7 @@
       el.cameraBox.classList.remove("is-hidden");
     } catch (_) {
       showToast("Membuka pemilih foto / kamera perangkat...");
+      el.ocrFileInput.removeAttribute("capture");
       el.ocrFileInput.click();
     }
   }
@@ -729,6 +736,7 @@
       el.youtubePlayerWrap.classList.add("is-hidden");
       el.youtubeFileWarning.classList.add("is-hidden");
       el.youtubeFeedback.textContent = "";
+      el.ytAutoStatus.textContent = "";
       destroyYouTubePlayer();
       return;
     }
@@ -739,6 +747,7 @@
       el.youtubeFileWarning.classList.add("is-hidden");
       el.youtubeFeedback.textContent = parsed.error;
       el.youtubeFeedback.className = "paste-feedback is-err";
+      el.ytAutoStatus.textContent = "";
       destroyYouTubePlayer();
       return;
     }
@@ -803,7 +812,14 @@
 
   async function checkYouTubeAutoKeys(rawUrl, videoId) {
     const hasServer = await detectLocalServer();
-    if (!hasServer || checkedYouTubeKey !== videoId) return;
+    if (checkedYouTubeKey !== videoId) return;
+    if (!hasServer) {
+      el.ytAutoStatus.textContent = canScreenCapture
+        ? "Mode online statis: klik 'Lompat ke Akhir' lalu 'Scan Layar Akhir Video' (atau foto/unggah kunci) untuk isi kunci otomatis."
+        : "Mode online statis: putar video sampai akhir, screenshot kunci jawaban, lalu klik 'Upload Foto Kunci →'.";
+      el.ytAutoStatus.className = "paste-feedback";
+      return;
+    }
 
     el.ytAutoStatus.textContent = "Mengecek deskripsi/subtitle YouTube untuk kunci jawaban...";
     el.ytAutoStatus.className = "paste-feedback";
@@ -1617,7 +1633,13 @@
   });
   el.capturePhotoBtn.addEventListener("click", captureFromCamera);
   el.closeCameraBtn.addEventListener("click", stopCamera);
+  if (el.ocrFileLabel) {
+    el.ocrFileLabel.addEventListener("click", () => {
+      el.ocrFileInput.removeAttribute("capture");
+    });
+  }
   el.ocrFileInput.addEventListener("change", (e) => {
+    el.ocrFileInput.removeAttribute("capture");
     const file = e.target.files?.[0];
     if (file) handleImageFileSelected(file);
     e.target.value = "";
@@ -1749,7 +1771,6 @@
   });
 
   // Init
-  const canScreenCapture = Boolean(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
   el.ytScanScreenBtn.classList.toggle("is-hidden", !canScreenCapture);
   el.scanScreenBtn.classList.toggle("is-hidden", !canScreenCapture);
   detectLocalServer();
