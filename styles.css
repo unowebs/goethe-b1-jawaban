@@ -92,7 +92,7 @@ body {
   background-color: var(--bg);
   color: var(--text);
   line-height: 1.5;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 button,
@@ -628,6 +628,15 @@ code {
   justify-content: space-between;
   align-items: flex-start;
   gap: 10px;
+  flex-wrap: wrap;
+}
+
+.youtube-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
 }
 
 .youtube-body {
@@ -652,6 +661,85 @@ code {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.yt-sticky-placeholder {
+  width: 100%;
+  position: relative;
+}
+
+.yt-player-dock {
+  width: 100%;
+}
+
+.yt-dock-bar {
+  display: none;
+}
+
+.yt-dock-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.yt-dock-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.yt-player-dock.is-floating {
+  position: fixed;
+  top: calc(var(--topbar-height, 114px) + 8px);
+  left: 10px;
+  right: 10px;
+  width: auto;
+  z-index: 38;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.24);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.yt-player-dock.is-floating .yt-dock-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-inline: 2px;
+}
+
+.yt-player-dock.is-floating .youtube-aspect {
+  width: min(100%, clamp(240px, 41vh, 326px));
+  margin-inline: auto;
+}
+
+.yt-player-dock.is-floating.is-compact {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.yt-player-dock.is-floating.is-compact .yt-dock-bar {
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.yt-player-dock.is-floating.is-compact .youtube-aspect {
+  width: 156px;
+  flex-shrink: 0;
+  margin-inline: 0;
 }
 
 .youtube-aspect {
@@ -785,6 +873,7 @@ code {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  scroll-margin-top: calc(var(--topbar-height, 114px) + 12px);
 }
 
 .paste-key-header {
@@ -864,7 +953,7 @@ code {
 
 .teil-card {
   overflow: hidden;
-  scroll-margin-top: 130px;
+  scroll-margin-top: calc(var(--topbar-height, 114px) + 14px);
 }
 
 .teil-header {
@@ -1263,7 +1352,7 @@ code {
 .sidebar-card {
   padding: 16px;
   position: sticky;
-  top: 122px;
+  top: calc(var(--topbar-height, 114px) + 16px);
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1739,6 +1828,39 @@ code {
   .toast {
     bottom: 24px;
   }
+
+  .yt-player-dock.is-floating {
+    top: auto;
+    left: auto;
+    right: 20px;
+    bottom: 20px;
+    width: min(390px, calc(100vw - 40px));
+    padding: 8px;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .yt-player-dock.is-floating .youtube-aspect {
+    width: 100%;
+    margin-inline: 0;
+  }
+
+  .yt-player-dock.is-floating.is-compact {
+    flex-direction: column;
+    align-items: stretch;
+    width: 264px;
+    padding: 6px;
+  }
+
+  .yt-player-dock.is-floating.is-compact .yt-dock-bar {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .yt-player-dock.is-floating.is-compact .youtube-aspect {
+    width: 100%;
+  }
 }
 
 /* Very small phones (< 380px) */
@@ -1765,8 +1887,16 @@ code {
   .workspace-sidebar,
   .mobile-bottom-bar,
   .paste-key-card,
-  .result-actions-inline {
+  .result-actions-inline,
+  .yt-dock-bar {
     display: none !important;
+  }
+
+  .yt-player-dock.is-floating {
+    position: static;
+    width: 100%;
+    box-shadow: none;
+    padding: 0;
   }
 
   body {

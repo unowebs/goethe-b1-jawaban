@@ -15,7 +15,7 @@
 <body>
   <div class="app-shell">
     <!-- Top Header -->
-    <header class="topbar">
+    <header id="topbar" class="topbar">
       <div class="container topbar-inner">
         <div class="brand">
           <div class="brand-badge" aria-hidden="true">B1</div>
@@ -189,9 +189,20 @@
                     Tempel link YouTube latihan Hören untuk memutar audio sambil menjawab soal.
                   </p>
                 </div>
-                <button type="button" id="toggle-youtube-body-btn" class="btn-sm btn-ghost">
-                  Sembunyikan
-                </button>
+                <div class="youtube-header-actions">
+                  <button
+                    type="button"
+                    id="toggle-youtube-follow-btn"
+                    class="btn-sm btn-primary-soft"
+                    aria-pressed="true"
+                    title="Buat video tetap mengikuti saat halaman di-scroll"
+                  >
+                    📌 Ikuti Scroll: Aktif
+                  </button>
+                  <button type="button" id="toggle-youtube-body-btn" class="btn-sm btn-ghost">
+                    Sembunyikan
+                  </button>
+                </div>
               </div>
 
               <div id="youtube-body" class="youtube-body">
@@ -221,8 +232,50 @@
                 </div>
 
                 <div id="youtube-player-wrap" class="youtube-player-wrap is-hidden">
-                  <div class="youtube-aspect">
-                    <div id="yt-player-host"></div>
+                  <div id="yt-sticky-placeholder" class="yt-sticky-placeholder">
+                    <div id="yt-player-dock" class="yt-player-dock">
+                      <div class="yt-dock-bar">
+                        <span class="yt-dock-title">🎥 Video Hören</span>
+                        <div class="yt-dock-actions">
+                          <button
+                            type="button"
+                            id="yt-dock-jump-end-btn"
+                            class="btn-icon-text"
+                            title="Lompat ke 25 detik terakhir video"
+                          >
+                            ⏩ Akhir
+                          </button>
+                          <button
+                            type="button"
+                            id="yt-dock-scan-btn"
+                            class="btn-icon-text"
+                            title="Scan layar akhir video untuk kunci jawaban"
+                          >
+                            📸 Scan
+                          </button>
+                          <button
+                            type="button"
+                            id="yt-dock-compact-btn"
+                            class="btn-icon-text"
+                            title="Perkecil atau perbesar video"
+                          >
+                            Perkecil
+                          </button>
+                          <button
+                            type="button"
+                            id="yt-dock-close-btn"
+                            class="btn-icon-text"
+                            title="Matikan video mengikuti scroll"
+                            aria-label="Matikan mode video mengikuti scroll"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      </div>
+                      <div class="youtube-aspect">
+                        <div id="yt-player-host"></div>
+                      </div>
+                    </div>
                   </div>
                   <div class="youtube-player-actions">
                     <button type="button" id="yt-jump-end-btn" class="btn-sm btn-secondary">

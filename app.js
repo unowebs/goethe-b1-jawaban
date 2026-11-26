@@ -44,6 +44,8 @@
           locked: false,
           youtubeUrl: "",
           youtubeCollapsed: false,
+          youtubeFollowScroll: true,
+          youtubeCompact: false,
           answers: {},
           keys: {}
         }
@@ -81,6 +83,8 @@
             locked: Boolean(parsed.modules?.horen?.locked),
             youtubeUrl: String(parsed.modules?.horen?.youtubeUrl || ""),
             youtubeCollapsed: Boolean(parsed.modules?.horen?.youtubeCollapsed),
+            youtubeFollowScroll: parsed.modules?.horen?.youtubeFollowScroll !== false,
+            youtubeCompact: Boolean(parsed.modules?.horen?.youtubeCompact),
             answers: parsed.modules?.horen?.answers || {},
             keys: parsed.modules?.horen?.keys || {}
           }
@@ -132,9 +136,11 @@
   let ytPlayer = null;
   let loadedVideoKey = "";
   let checkedYouTubeKey = "";
+  let ytFloatRafId = null;
 
   // DOM References
   const el = {
+    topbar: document.getElementById("topbar"),
     navTabs: document.querySelectorAll(".nav-tab"),
     navCountLesen: document.getElementById("nav-count-lesen"),
     navCountHoren: document.getElementById("nav-count-horen"),
@@ -156,6 +162,7 @@
     viewResultFromBannerBtn: document.getElementById("view-result-from-banner-btn"),
 
     youtubeCard: document.getElementById("youtube-card"),
+    toggleYoutubeFollowBtn: document.getElementById("toggle-youtube-follow-btn"),
     toggleYoutubeBodyBtn: document.getElementById("toggle-youtube-body-btn"),
     youtubeBody: document.getElementById("youtube-body"),
     youtubeUrlInput: document.getElementById("youtube-url-input"),
@@ -164,6 +171,12 @@
     youtubeFeedback: document.getElementById("youtube-feedback"),
     youtubeFileWarning: document.getElementById("youtube-file-warning"),
     youtubePlayerWrap: document.getElementById("youtube-player-wrap"),
+    ytStickyPlaceholder: document.getElementById("yt-sticky-placeholder"),
+    ytPlayerDock: document.getElementById("yt-player-dock"),
+    ytDockJumpEndBtn: document.getElementById("yt-dock-jump-end-btn"),
+    ytDockScanBtn: document.getElementById("yt-dock-scan-btn"),
+    ytDockCompactBtn: document.getElementById("yt-dock-compact-btn"),
+    ytDockCloseBtn: document.getElementById("yt-dock-close-btn"),
     ytPlayerHost: document.getElementById("yt-player-host"),
     ytJumpEndBtn: document.getElementById("yt-jump-end-btn"),
     ytScanScreenBtn: document.getElementById("yt-scan-screen-btn"),
@@ -381,7 +394,7 @@
   function drawPreprocessedImage(sourceEl, srcWidth, srcHeight) {
     const canvas = el.ocrCanvas;
     const maxDim = 1800;
-    const scale = srcWidth > maxDim ? maxDim / srcWidth : srcWidth < 900 ? Math.min(2, 1200 / srcWidth) : 1;
+    const scale = srcWidth > maxDim ? maxDim / srcWidth : srcWidth < 900 ? Math.min(3, 1400 / srcWidth) : 1;
     const width = Math.max(1, Math.round(srcWidth * scale));
     const height = Math.max(1, Math.round(srcHeight * scale));
 
@@ -564,7 +577,7 @@
       return;
     }
 
-    if (opts.cropElement) {
+    if (opts.cropElement && !el.ytPlayerDock.classList.contains("is-floating")) {
       opts.cropElement.scrollIntoView({ behavior: "instant", block: "center" });
     }
 
@@ -715,11 +728,83 @@
     }
   }
 
+  function syncTopbarHeightVar() {
+    if (!el.topbar) return 114;
+    const h = Math.ceil(el.topbar.getBoundingClientRect().height);
+    if (h > 0) {
+      document.documentElement.style.setProperty("--topbar-height", `${h}px`);
+    }
+    return h || 114;
+  }
+
+  function syncYouTubeDockControls() {
+    const horenState = state.modules.horen;
+    const follow = Boolean(horenState.youtubeFollowScroll);
+    const compact = Boolean(horenState.youtubeCompact);
+
+    if (el.toggleYoutubeFollowBtn) {
+      el.toggleYoutubeFollowBtn.textContent = follow ? "📌 Ikuti Scroll: Aktif" : "📌 Ikuti Scroll: Mati";
+      el.toggleYoutubeFollowBtn.className = follow ? "btn-sm btn-primary-soft" : "btn-sm btn-outline";
+      el.toggleYoutubeFollowBtn.setAttribute("aria-pressed", String(follow));
+    }
+    if (el.ytDockCompactBtn) {
+      el.ytDockCompactBtn.textContent = compact ? "Perbesar" : "Perkecil";
+    }
+  }
+
+  function updateYouTubeFloatingState() {
+    if (!el.ytStickyPlaceholder || !el.ytPlayerDock) return;
+
+    const topbarHeight = syncTopbarHeightVar();
+    const horenState = state.modules.horen;
+    const parsed = horenState.youtubeUrl.trim() ? Data.parseYouTubeUrl(horenState.youtubeUrl) : null;
+    const canFloat =
+      state.activeView === "horen" &&
+      !horenState.youtubeCollapsed &&
+      Boolean(parsed && parsed.ok) &&
+      Boolean(horenState.youtubeFollowScroll);
+
+    if (!canFloat) {
+      el.ytPlayerDock.classList.remove("is-floating", "is-compact");
+      el.ytStickyPlaceholder.style.height = "";
+      return;
+    }
+
+    const placeholderRect = el.ytStickyPlaceholder.getBoundingClientRect();
+    const shouldFloat = placeholderRect.top < topbarHeight - 4;
+
+    if (shouldFloat) {
+      if (!el.ytPlayerDock.classList.contains("is-floating")) {
+        const dockHeight = Math.ceil(el.ytPlayerDock.getBoundingClientRect().height);
+        if (dockHeight > 0) {
+          el.ytStickyPlaceholder.style.height = `${dockHeight}px`;
+        }
+      } else if (placeholderRect.width > 0) {
+        el.ytStickyPlaceholder.style.height = `${Math.round((placeholderRect.width * 9) / 16)}px`;
+      }
+      el.ytPlayerDock.classList.add("is-floating");
+      el.ytPlayerDock.classList.toggle("is-compact", Boolean(horenState.youtubeCompact));
+    } else {
+      el.ytPlayerDock.classList.remove("is-floating", "is-compact");
+      el.ytStickyPlaceholder.style.height = "";
+    }
+  }
+
+  function scheduleYouTubeFloatingUpdate() {
+    if (ytFloatRafId !== null) return;
+    ytFloatRafId = window.requestAnimationFrame(() => {
+      ytFloatRafId = null;
+      updateYouTubeFloatingState();
+    });
+  }
+
   function renderYouTubeSection() {
+    syncYouTubeDockControls();
     const isHoren = state.activeView === "horen";
     el.youtubeCard.classList.toggle("is-hidden", !isHoren);
     if (!isHoren) {
       pauseYouTubeIfPlaying();
+      updateYouTubeFloatingState();
       return;
     }
 
@@ -738,6 +823,7 @@
       el.youtubeFeedback.textContent = "";
       el.ytAutoStatus.textContent = "";
       destroyYouTubePlayer();
+      updateYouTubeFloatingState();
       return;
     }
 
@@ -749,6 +835,7 @@
       el.youtubeFeedback.className = "paste-feedback is-err";
       el.ytAutoStatus.textContent = "";
       destroyYouTubePlayer();
+      updateYouTubeFloatingState();
       return;
     }
 
@@ -808,6 +895,9 @@
       checkedYouTubeKey = parsed.videoId;
       checkYouTubeAutoKeys(horenState.youtubeUrl, parsed.videoId);
     }
+
+    updateYouTubeFloatingState();
+    scheduleYouTubeFloatingUpdate();
   }
 
   async function checkYouTubeAutoKeys(rawUrl, videoId) {
@@ -1547,10 +1637,44 @@
   el.viewResultFromBannerBtn.addEventListener("click", () => setMode("result"));
 
   // YouTube events
+  el.toggleYoutubeFollowBtn.addEventListener("click", () => {
+    state.modules.horen.youtubeFollowScroll = !state.modules.horen.youtubeFollowScroll;
+    saveState();
+    syncYouTubeDockControls();
+    updateYouTubeFloatingState();
+    showToast(
+      state.modules.horen.youtubeFollowScroll
+        ? "Video akan mengikuti saat halaman di-scroll."
+        : "Mode video mengikuti scroll dimatikan."
+    );
+  });
+
   el.toggleYoutubeBodyBtn.addEventListener("click", () => {
     state.modules.horen.youtubeCollapsed = !state.modules.horen.youtubeCollapsed;
     saveState();
     renderYouTubeSection();
+  });
+
+  el.ytDockJumpEndBtn.addEventListener("click", jumpToYouTubeEnd);
+  el.ytDockScanBtn.addEventListener("click", () => {
+    captureScreenAndScan({
+      targetModuleId: "horen",
+      cropElement: el.ytPlayerHost,
+      fromYouTube: true
+    });
+  });
+  el.ytDockCompactBtn.addEventListener("click", () => {
+    state.modules.horen.youtubeCompact = !state.modules.horen.youtubeCompact;
+    saveState();
+    syncYouTubeDockControls();
+    updateYouTubeFloatingState();
+  });
+  el.ytDockCloseBtn.addEventListener("click", () => {
+    state.modules.horen.youtubeFollowScroll = false;
+    saveState();
+    syncYouTubeDockControls();
+    updateYouTubeFloatingState();
+    showToast("Video dilepas dari layar. Aktifkan lagi lewat tombol 'Ikuti Scroll'.");
   });
 
   el.loadYoutubeBtn.addEventListener("click", () => {
@@ -1772,7 +1896,11 @@
 
   // Init
   el.ytScanScreenBtn.classList.toggle("is-hidden", !canScreenCapture);
+  el.ytDockScanBtn.classList.toggle("is-hidden", !canScreenCapture);
   el.scanScreenBtn.classList.toggle("is-hidden", !canScreenCapture);
+  window.addEventListener("scroll", scheduleYouTubeFloatingUpdate, { passive: true });
+  window.addEventListener("resize", scheduleYouTubeFloatingUpdate, { passive: true });
+  syncTopbarHeightVar();
   detectLocalServer();
   applyTheme(state.theme);
   renderTimer();
