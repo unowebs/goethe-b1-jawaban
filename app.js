@@ -209,6 +209,13 @@
   let checkedYouTubeKey = "";
   let ytFloatRafId = null;
 
+  // YouTube Dock Drag & Resize State
+  const ytDockPos = { left: null, top: null, width: null }; // posisi & lebar bebas saat is-free-positioned
+  const YT_SIZE_PRESETS = { S: 240, M: 390, L: 560 };       // lebar dalam px
+  let ytCurrentSizePreset = "M";
+  let ytDragState = null;   // { startX, startY, startLeft, startTop }
+  let ytResizeState = null; // { startX, startY, startWidth, startHeight }
+
   // DOM References
   const el = {
     topbar: document.getElementById("topbar"),
@@ -248,6 +255,7 @@
     ytDockScanBtn: document.getElementById("yt-dock-scan-btn"),
     ytDockCompactBtn: document.getElementById("yt-dock-compact-btn"),
     ytDockCloseBtn: document.getElementById("yt-dock-close-btn"),
+    ytResizeHandle: document.getElementById("yt-resize-handle"),
     ytPlayerHost: document.getElementById("yt-player-host"),
     ytJumpEndBtn: document.getElementById("yt-jump-end-btn"),
     ytScanScreenBtn: document.getElementById("yt-scan-screen-btn"),
@@ -1123,6 +1131,10 @@
     if (el.ytDockCompactBtn) {
       el.ytDockCompactBtn.textContent = compact ? "Perbesar" : "Perkecil";
     }
+    // Sinkronkan tombol preset ukuran
+    document.querySelectorAll(".yt-size-btn").forEach(b =>
+      b.classList.toggle("is-active", b.dataset.ytSize === ytCurrentSizePreset)
+    );
   }
 
   function updateYouTubeFloatingState() {
@@ -1140,6 +1152,10 @@
     if (!canFloat) {
       el.ytPlayerDock.classList.remove("is-floating", "is-compact");
       el.ytStickyPlaceholder.style.height = "";
+      // Reset posisi bebas jika ada
+      if (el.ytPlayerDock.classList.contains("is-free-positioned")) {
+        ytDockResetPos();
+      }
       return;
     }
 
@@ -1157,8 +1173,21 @@
       }
       el.ytPlayerDock.classList.add("is-floating");
       el.ytPlayerDock.classList.toggle("is-compact", Boolean(horenState.youtubeCompact));
+      if (ytDockPos.left !== null || ytDockPos.width !== null) {
+        const curRect = ytDockGetRect();
+        ytDockApplyFreePos(
+          ytDockPos.left !== null ? ytDockPos.left : curRect.left,
+          ytDockPos.top !== null ? ytDockPos.top : curRect.top,
+          ytDockPos.width
+        );
+      }
     } else {
-      el.ytPlayerDock.classList.remove("is-floating", "is-compact");
+      el.ytPlayerDock.classList.remove("is-floating", "is-compact", "is-free-positioned", "is-dragging", "is-resizing");
+      el.ytPlayerDock.style.left = "";
+      el.ytPlayerDock.style.top = "";
+      el.ytPlayerDock.style.right = "";
+      el.ytPlayerDock.style.bottom = "";
+      el.ytPlayerDock.style.width = "";
       el.ytStickyPlaceholder.style.height = "";
     }
   }
@@ -1169,6 +1198,149 @@
       ytFloatRafId = null;
       updateYouTubeFloatingState();
     });
+  }
+
+  // --- YouTube Dock Drag & Resize ---
+
+  function ytDockGetRect() {
+    return el.ytPlayerDock.getBoundingClientRect();
+  }
+
+  /**
+   * Terapkan posisi & lebar bebas pada dock (is-free-positioned).
+   * Pass null untuk width agar lebar tidak diubah.
+   */
+  function ytDockApplyFreePos(left, top, width) {
+    const minW = 200;
+    const maxW = window.innerWidth - 20;
+    const topbarH = syncTopbarHeightVar();
+    const rect = ytDockGetRect();
+    const curW = ytDockPos.width !== null ? ytDockPos.width : rect.width;
+    const clampedW = width !== null ? Math.max(minW, Math.min(maxW, width)) : null;
+    const useW = clampedW !== null ? clampedW : curW;
+    const dockH = rect.height || 180;
+    const clampedLeft = Math.max(0, Math.min(left, window.innerWidth - useW - 4));
+    const clampedTop = Math.max(topbarH + 4, Math.min(top, window.innerHeight - dockH - 10));
+
+    el.ytPlayerDock.classList.add("is-free-positioned");
+    el.ytPlayerDock.style.left = clampedLeft + "px";
+    el.ytPlayerDock.style.top = clampedTop + "px";
+    el.ytPlayerDock.style.right = "auto";
+    el.ytPlayerDock.style.bottom = "auto";
+    if (clampedW !== null) {
+      el.ytPlayerDock.style.width = clampedW + "px";
+    }
+    ytDockPos.left = clampedLeft;
+    ytDockPos.top = clampedTop;
+    if (clampedW !== null) ytDockPos.width = clampedW;
+  }
+
+  /** Reset ke posisi default (pojok kanan bawah), hapus semua override. */
+  function ytDockResetPos() {
+    el.ytPlayerDock.classList.remove("is-free-positioned", "is-dragging", "is-resizing");
+    el.ytPlayerDock.style.left = "";
+    el.ytPlayerDock.style.top = "";
+    el.ytPlayerDock.style.right = "";
+    el.ytPlayerDock.style.bottom = "";
+    el.ytPlayerDock.style.width = "";
+    ytDockPos.left = null;
+    ytDockPos.top = null;
+    ytDockPos.width = null;
+    ytCurrentSizePreset = "M";
+    document.querySelectorAll(".yt-size-btn").forEach(b =>
+      b.classList.toggle("is-active", b.dataset.ytSize === "M")
+    );
+  }
+
+  /** Terapkan preset ukuran S / M / L. */
+  function ytSizePresetApply(preset) {
+    if (!YT_SIZE_PRESETS[preset]) return;
+    if (state.modules.horen.youtubeCompact) {
+      state.modules.horen.youtubeCompact = false;
+      saveState();
+      el.ytPlayerDock.classList.remove("is-compact");
+    }
+    ytCurrentSizePreset = preset;
+    syncYouTubeDockControls();
+    if (!el.ytPlayerDock.classList.contains("is-floating")) return;
+    const rect = ytDockGetRect();
+    const curLeft = ytDockPos.left !== null ? ytDockPos.left : rect.left;
+    const curTop = ytDockPos.top !== null ? ytDockPos.top : rect.top;
+    ytDockApplyFreePos(curLeft, curTop, YT_SIZE_PRESETS[preset]);
+  }
+
+  // ---- Drag (geser) ----
+
+  function ytDockOnDragStart(e) {
+    if (!el.ytPlayerDock.classList.contains("is-floating")) return;
+    if (e.target.closest("button, a, input")) return;
+    e.preventDefault();
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    const rect = ytDockGetRect();
+    ytDragState = {
+      startX: clientX,
+      startY: clientY,
+      startLeft: ytDockPos.left !== null ? ytDockPos.left : rect.left,
+      startTop: ytDockPos.top !== null ? ytDockPos.top : rect.top
+    };
+    el.ytPlayerDock.classList.add("is-dragging");
+  }
+
+  function ytDockOnDragMove(e) {
+    if (!ytDragState) return;
+    e.preventDefault();
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    const newLeft = ytDragState.startLeft + (clientX - ytDragState.startX);
+    const newTop = ytDragState.startTop + (clientY - ytDragState.startY);
+    ytDockApplyFreePos(newLeft, newTop, null);
+  }
+
+  function ytDockOnDragEnd() {
+    if (!ytDragState) return;
+    ytDragState = null;
+    el.ytPlayerDock.classList.remove("is-dragging");
+  }
+
+  // ---- Resize (ubah ukuran) ----
+
+  function ytDockOnResizeStart(e) {
+    if (!el.ytPlayerDock.classList.contains("is-floating")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (state.modules.horen.youtubeCompact) {
+      state.modules.horen.youtubeCompact = false;
+      saveState();
+      syncYouTubeDockControls();
+      el.ytPlayerDock.classList.remove("is-compact");
+    }
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const rect = ytDockGetRect();
+    ytResizeState = { startX: clientX, startWidth: rect.width };
+    el.ytPlayerDock.classList.add("is-resizing");
+  }
+
+  function ytDockOnResizeMove(e) {
+    if (!ytResizeState) return;
+    e.preventDefault();
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const newWidth = ytResizeState.startWidth + (clientX - ytResizeState.startX);
+    const rect = ytDockGetRect();
+    ytDockApplyFreePos(
+      ytDockPos.left !== null ? ytDockPos.left : rect.left,
+      ytDockPos.top !== null ? ytDockPos.top : rect.top,
+      newWidth
+    );
+    // Nonaktifkan preset saat resize manual
+    ytCurrentSizePreset = null;
+    document.querySelectorAll(".yt-size-btn").forEach(b => b.classList.remove("is-active"));
+  }
+
+  function ytDockOnResizeEnd() {
+    if (!ytResizeState) return;
+    ytResizeState = null;
+    el.ytPlayerDock.classList.remove("is-resizing");
   }
 
   function renderYouTubeSection() {
@@ -2212,6 +2384,9 @@
   });
   el.ytDockCompactBtn.addEventListener("click", () => {
     state.modules.horen.youtubeCompact = !state.modules.horen.youtubeCompact;
+    ytDockPos.width = null;
+    el.ytPlayerDock.style.width = "";
+    ytCurrentSizePreset = state.modules.horen.youtubeCompact ? null : "M";
     saveState();
     syncYouTubeDockControls();
     updateYouTubeFloatingState();
@@ -2546,6 +2721,30 @@
       if (!el.photoLightbox.classList.contains("is-hidden")) closePhotoLightbox();
       if (!el.lesenCameraModal.classList.contains("is-hidden")) stopLesenCamera();
     }
+  });
+
+  // YouTube Dock — event listener drag & resize
+  const ytDockBar = el.ytPlayerDock.querySelector(".yt-dock-bar");
+  if (ytDockBar) {
+    ytDockBar.addEventListener("mousedown", ytDockOnDragStart);
+    ytDockBar.addEventListener("touchstart", ytDockOnDragStart, { passive: false });
+    ytDockBar.addEventListener("dblclick", ytDockResetPos);
+  }
+  document.addEventListener("mousemove", (e) => { ytDockOnDragMove(e); ytDockOnResizeMove(e); });
+  document.addEventListener("touchmove", (e) => { ytDockOnDragMove(e); ytDockOnResizeMove(e); }, { passive: false });
+  document.addEventListener("mouseup", () => { ytDockOnDragEnd(); ytDockOnResizeEnd(); });
+  document.addEventListener("touchend", () => { ytDockOnDragEnd(); ytDockOnResizeEnd(); });
+  window.addEventListener("blur", () => { ytDockOnDragEnd(); ytDockOnResizeEnd(); });
+
+  if (el.ytResizeHandle) {
+    el.ytResizeHandle.addEventListener("mousedown", ytDockOnResizeStart);
+    el.ytResizeHandle.addEventListener("touchstart", ytDockOnResizeStart, { passive: false });
+  }
+
+  // Tombol preset ukuran S/M/L
+  el.ytPlayerDock.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-yt-size]");
+    if (btn) ytSizePresetApply(btn.dataset.ytSize);
   });
 
   // Init

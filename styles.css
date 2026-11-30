@@ -705,6 +705,115 @@ code {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  touch-action: none;
+  user-select: none;
+}
+
+/* Saat sedang di-drag / resize — nonaktifkan transisi & pointer iframe agar gerakan mulus */
+.yt-player-dock.is-dragging,
+.yt-player-dock.is-resizing {
+  transition: none !important;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.38);
+  opacity: 0.95;
+}
+
+.yt-player-dock.is-dragging .youtube-aspect iframe,
+.yt-player-dock.is-resizing .youtube-aspect iframe {
+  pointer-events: none;
+}
+
+/* Handle resize di sudut kanan bawah */
+.yt-resize-handle {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 20px;
+  height: 20px;
+  cursor: se-resize;
+  z-index: 2;
+  display: none;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 3px;
+  color: var(--text-subtle);
+  opacity: 0.6;
+  touch-action: none;
+}
+
+.yt-resize-handle::after {
+  content: "";
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  border-radius: 2px;
+}
+
+.yt-resize-handle:hover {
+  opacity: 1;
+  color: var(--primary);
+}
+
+.yt-player-dock.is-floating .yt-resize-handle {
+  display: flex;
+}
+
+/* Tombol size preset S/M/L */
+.yt-size-presets {
+  display: none;
+  gap: 4px;
+  align-items: center;
+}
+
+.yt-player-dock.is-floating .yt-size-presets {
+  display: flex;
+}
+
+.yt-size-btn {
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-alt);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  line-height: 1.6;
+  transition: all 0.14s;
+}
+
+.yt-size-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary-text);
+  background: var(--primary-soft);
+}
+
+.yt-size-btn.is-active {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #ffffff;
+}
+
+/* Cursor geser saat hover di dock bar floating */
+.yt-player-dock.is-floating .yt-dock-bar {
+  cursor: grab;
+}
+
+.yt-player-dock.is-floating .yt-dock-bar:active,
+.yt-player-dock.is-dragging .yt-dock-bar {
+  cursor: grabbing;
+}
+
+/* Saat floating, hapus right: auto agar bisa diposisikan bebas lewat JS left+top */
+.yt-player-dock.is-floating.is-free-positioned {
+  right: auto;
+  bottom: auto;
+}
+
+.yt-player-dock.is-floating.is-free-positioned .youtube-aspect {
+  width: 100%;
+  margin-inline: 0;
 }
 
 .yt-player-dock.is-floating .yt-dock-bar {
@@ -2115,6 +2224,12 @@ code {
     padding: 8px;
     flex-direction: column;
     align-items: stretch;
+  }
+
+  /* Saat posisi bebas (setelah drag), gunakan left/top dari JS */
+  .yt-player-dock.is-floating.is-free-positioned {
+    right: auto;
+    bottom: auto;
   }
 
   .yt-player-dock.is-floating .youtube-aspect {

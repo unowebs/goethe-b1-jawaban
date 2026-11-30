@@ -237,6 +237,11 @@
                       <div class="yt-dock-bar">
                         <span class="yt-dock-title">🎥 Video Hören</span>
                         <div class="yt-dock-actions">
+                          <div class="yt-size-presets" title="Ukuran video">
+                            <button type="button" class="yt-size-btn" data-yt-size="S">S</button>
+                            <button type="button" class="yt-size-btn is-active" data-yt-size="M">M</button>
+                            <button type="button" class="yt-size-btn" data-yt-size="L">L</button>
+                          </div>
                           <button
                             type="button"
                             id="yt-dock-jump-end-btn"
@@ -275,6 +280,8 @@
                       <div class="youtube-aspect">
                         <div id="yt-player-host"></div>
                       </div>
+                      <!-- Handle resize sudut kanan bawah (hanya tampil saat floating) -->
+                      <div id="yt-resize-handle" class="yt-resize-handle" title="Geser sudut untuk resize video" aria-hidden="true"></div>
                     </div>
                   </div>
                   <div class="youtube-player-actions">
