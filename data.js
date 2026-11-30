@@ -498,14 +498,403 @@
     };
   }
 
+  const LESEN_SECTION_RANGES = {
+    "lesen-t1": { min: 1, max: 6, hasAbcOptions: false, hasAnzeigen: false },
+    "lesen-t2-1": { min: 7, max: 9, hasAbcOptions: true, hasAnzeigen: false },
+    "lesen-t2-2": { min: 10, max: 12, hasAbcOptions: true, hasAnzeigen: false },
+    "lesen-t3": { min: 13, max: 19, hasAbcOptions: false, hasAnzeigen: true },
+    "lesen-t4": { min: 20, max: 26, hasAbcOptions: false, hasAnzeigen: false },
+    "lesen-t5": { min: 27, max: 30, hasAbcOptions: true, hasAnzeigen: false }
+  };
+
+  const NOISE_FOLLOW_WORDS =
+    /^(?:Januar|Februar|März|Maerz|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember|Uhr|Euro|EUR|CHF|Cent|Prozent|Jahre[ns]?|Jahr|Monate[ns]?|Wochen?|Tage[ns]?|Stunden?|Minuten?|Sekunden?|Kilometer|Meter|Grad|Stock|Etage|Platz|Klasse|Mal|Personen|Leute|Kinder|Schüler|Schueler|Teilnehmer|Zimmer|Bett|Betten|%)\b/i;
+
+  const NOISE_PREV_WORDS =
+    /(?:\b(?:am|ab|um|vor|seit|bis|mit|von|vom|zum|zur|für|fuer|nach|ca\.?|etwa|rund|gegen|über|ueber|unter|zwischen|Klasse|Stock|Platz|Nummer|Nr\.?|Tel\.?|Seite|Teil|Kapitel|Absatz)\s*)$/i;
+
+  function cleanOcrBoilerplate(rawText) {
+    return String(rawText || "")
+      .replace(/\r\n?/g, "\n")
+      .replace(/[ \t]+\n/g, "\n")
+      .replace(/^[ \t]*Goethe-Zertifikat\s+B1.*$/gim, "")
+      .replace(/^[ \t]*VS_\d+.*$/gim, "")
+      .replace(/^[ \t]*Seite\s+\d+\s*(?:von\s+\d+)?[ \t]*$/gim, "")
+      .replace(/^[ \t]*Modellsatz.*Lesen[ \t]*$/gim, "")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
+
+  function stripTrailingExamOptionChrome(text, hasAbcOptions) {
+    let cleaned = String(text || "").trim();
+    if (!hasAbcOptions) {
+      const box = "(?:\\[\\s*\\]|\\(\\s*\\)|[O0□☐○]+)";
+      const oneToken = `(?:[\\s\\|]*(?:${box}\\s*)*\\b(?:Richtig|Falsch|Ja|Nein)\\b(?:[\\s\\]\\)\\.\\|]*(?:${box}))*)`;
+      cleaned = cleaned
+        .replace(new RegExp(`(?:${oneToken}){2}[\\s\\]\\)\\.\\|]*$`, "i"), "")
+        .replace(new RegExp(`[\\s\\|]*(?:${box}\\s*)+\\b(?:Richtig|Falsch|Ja|Nein)\\b(?:[\\s\\]\\)\\.\\|]*(?:${box}))*[\\s\\]\\)\\.\\|]*$`, "i"), "")
+        .replace(/(?:\s{2,}|\||\n)\s*(?:Richtig|Falsch|Ja|Nein)[\s\]\)\.\|]*$/i, "")
+        .replace(/(?:[\s\|]*[\[\(]?(?:[A-J]|0)[\]\)]?){5,}$/i, "");
+    }
+    return cleaned.replace(/\s{2,}/g, " ").trim();
+  }
+
+  function splitAbcOptionsFromBody(bodyText) {
+    const raw = String(bodyText || "").trim();
+    if (!raw) return { prompt: "", options: null };
+
+    // Cari penanda opsi A, B, C:
+    // - Di awal baris boleh berupa [a], (a), a), a., atau kotak centang + a/b/c (format resmi Goethe)
+    // - Di tengah baris wajib ada kurung/titik/kotak centang agar kata biasa tidak ikut terpotong
+    const markerRegex =
+      /(?:(?:^|\n)[ \t]*(?:(?:\[\s*\]|\(\s*\)|[O0□☐○•\-\*\|])\s*)?[\(\[]?([abcABC])[\)\.\:\]]?(?=\s+\S)|(?<=[.!?\s])(?:(?:\[\s*\]|\(\s*\)|[□☐○•\|])\s*|[\(\[])?([abcABC])[\)\.\:\]](?=\s+\S))/g;
+
+    const markers = [];
+    let m;
+    while ((m = markerRegex.exec(raw)) !== null) {
+      const letter = (m[1] || m[2] || "").toUpperCase();
+      if (!letter) continue;
+      // Untuk awal baris, offset marker dimulai tepat setelah newline agar prompt sebelumnya tidak terpotong
+      const startsWithNewline = m[0].startsWith("\n");
+      const markerStart = startsWithNewline ? m.index + 1 : m.index;
+      markers.push({
+        letter,
+        index: markerStart,
+        endIndex: m.index + m[0].length
+      });
+    }
+
+    // Cari urutan A -> B -> C terbaik
+    for (let i = 0; i < markers.length; i += 1) {
+      if (markers[i].letter !== "A") continue;
+      const bIdx = markers.findIndex((mk, idx) => idx > i && mk.letter === "B");
+      if (bIdx === -1) continue;
+      const cIdx = markers.findIndex((mk, idx) => idx > bIdx && mk.letter === "C");
+      if (cIdx === -1) continue;
+
+      const mA = markers[i];
+      const mB = markers[bIdx];
+      const mC = markers[cIdx];
+
+      const prompt = raw.slice(0, mA.index).trim();
+      const optA = raw.slice(mA.endIndex, mB.index).trim();
+      const optB = raw.slice(mB.endIndex, mC.index).trim();
+      const optC = raw.slice(mC.endIndex).trim();
+
+      if (optA && optB && optC) {
+        return {
+          prompt,
+          options: { A: optA, B: optB, C: optC }
+        };
+      }
+    }
+
+    return { prompt: raw, options: null };
+  }
+
+  function findCandidateQuestionMarkers(text, minNum, maxNum) {
+    const candidates = [];
+    // Tangkap nomor di awal baris (termasuk spasi indentasi) atau setelah akhir kalimat (.?!)/kurung pada baris yang sama
+    const regex =
+      /(?:^([ \t]*)|(\n[ \t]*)|([.?!\)\]][ \t]+))(?:Aufgabe\s*)?[\(\[]?([1-9]|[12]\d|30)[\)\]]?([\.\):]?)(?=\s+\S)/g;
+
+    let match;
+    while ((match = regex.exec(text)) !== null) {
+      const num = Number(match[4]);
+      if (num < minNum || num > maxNum) continue;
+
+      const leadingSep = match[1] || match[2] || match[3] || "";
+      const markerStart = match.index + leadingSep.length;
+      const punct = match[5] || "";
+      const atLineStart = match[1] !== undefined || match[2] !== undefined || /\n/.test(leadingSep);
+
+      // Cari awal teks setelah spasi
+      const afterNumIdx = regex.lastIndex;
+      const tailSlice = text.slice(afterNumIdx).replace(/^\s+/, "");
+      const leadingSpaces = text.slice(afterNumIdx).length - tailSlice.length;
+      const contentStart = afterNumIdx + leadingSpaces;
+
+      // Guard tanggal/satuan/preposisi
+      const beforeCtx = text.slice(Math.max(0, markerStart - 24), markerStart);
+      if (NOISE_PREV_WORDS.test(beforeCtx)) continue;
+      if (NOISE_FOLLOW_WORDS.test(tailSlice)) continue;
+
+      // Untuk inline (bukan awal baris), wajib ada tanda titik/kurung atau "Aufgabe" & diawali huruf kapital/kutip
+      const rawMatched = text.slice(markerStart, afterNumIdx);
+      const hasExplicitLabel = /Aufgabe|\)|\]|\./i.test(rawMatched);
+      const startsCapitalOrQuote = /^(?:[A-ZÄÖÜ„«»"'\-…]|\.\.\.)/.test(tailSlice);
+      const startsDigitAfterPunct = Boolean(punct) && /^\d/.test(tailSlice);
+
+      if (!atLineStart) {
+        if (!punct && !hasExplicitLabel) continue;
+        if (!startsCapitalOrQuote && !startsDigitAfterPunct) continue;
+      } else if (!punct && !startsCapitalOrQuote) {
+        continue;
+      }
+
+      // Skor kualitas kandidat untuk Dynamic Programming
+      let score = 2;
+      if (atLineStart && hasExplicitLabel) score += 4;
+      else if (atLineStart) score += 2;
+      if (startsCapitalOrQuote) score += 2;
+      if (/Aufgabe/i.test(rawMatched)) score += 3;
+
+      candidates.push({
+        num,
+        markerStart,
+        contentStart,
+        score
+      });
+    }
+
+    return candidates;
+  }
+
+  function selectBestAscendingChain(candidates, minNum, maxNum) {
+    if (!candidates || candidates.length === 0) return [];
+    const n = candidates.length;
+    const dp = new Array(n);
+    const prev = new Array(n).fill(-1);
+
+    for (let i = 0; i < n; i += 1) {
+      const c = candidates[i];
+      // Bonus kecil jika mulai tepat di minNum
+      const startBonus = c.num === minNum ? 6 : 0;
+      dp[i] = 10 + c.score + startBonus;
+
+      for (let j = 0; j < i; j += 1) {
+        const p = candidates[j];
+        if (p.num >= c.num) continue;
+        const diff = c.num - p.num;
+        // Penalti jarak lompatan nomor & jarak karakter ekstrem yang tidak wajar
+        const gapPenalty = diff === 1 ? 0 : (diff - 1) * 2;
+        const consecutiveBonus = diff === 1 ? 5 : 0;
+        const dist = c.markerStart - p.contentStart;
+        const distPenalty = dist > 900 ? Math.min(8, Math.floor((dist - 900) / 300) + 1) : 0;
+
+        const candScore = dp[j] + 10 + c.score + consecutiveBonus - gapPenalty - distPenalty;
+        // >= memilih kandidat terdekat jika seri, agar angka nyasar di teks bacaan atas tidak mengalahkan soal asli
+        if (candScore >= dp[i]) {
+          dp[i] = candScore;
+          prev[i] = j;
+        }
+      }
+    }
+
+    let bestIdx = 0;
+    for (let i = 1; i < n; i += 1) {
+      if (dp[i] >= dp[bestIdx]) bestIdx = i;
+    }
+
+    const chain = [];
+    let cur = bestIdx;
+    while (cur !== -1) {
+      chain.unshift(candidates[cur]);
+      cur = prev[cur];
+    }
+
+    // Jika hanya 1 angka kebetulan muncul di teks panjang (misal tanpa tanda titik/label), pastikan layak
+    if (chain.length === 1 && chain[0].score < 6) {
+      return [];
+    }
+    return chain;
+  }
+
+  function splitTrailingAnzeigenFromLastQuestion(lastText) {
+    const raw = String(lastText || "");
+    // Cari judul "Anzeigen" atau pola iklan berturut-turut mulai dari huruf A/a ... B/b ...
+    const anzeigenHeading = raw.search(/\n\s*(?:Anzeigen|Anzeige\s+[aA]\b|Hier\s+finden\s+Sie\s+(?:die\s+)?Anzeigen)/i);
+    if (anzeigenHeading > 15) {
+      return {
+        questionBody: raw.slice(0, anzeigenHeading).trim(),
+        trailingReading: raw.slice(anzeigenHeading).trim()
+      };
+    }
+
+    const adMarkerRegex = /\n[ \t]*(?:Anzeige\s+)?[\[\(]?([a-jA-J])[\]\)\.]?\s+[A-ZÄÖÜ]/g;
+    const adMarkers = [];
+    let m;
+    while ((m = adMarkerRegex.exec(raw)) !== null) {
+      adMarkers.push({ letter: m[1].toUpperCase(), index: m.index + 1 });
+    }
+    const idxA = adMarkers.find((x) => x.letter === "A");
+    const idxBC = adMarkers.find(
+      (x) => idxA && x.index > idxA.index && (x.letter === "B" || x.letter === "C")
+    );
+    if (idxA && idxBC && idxA.index > 15) {
+      return {
+        questionBody: raw.slice(0, idxA.index).trim(),
+        trailingReading: raw.slice(idxA.index).trim()
+      };
+    }
+
+    return { questionBody: raw.trim(), trailingReading: "" };
+  }
+
+  function extractBeispielAndReading(beforeFirstQuestion) {
+    const raw = String(beforeFirstQuestion || "").trim();
+    if (!raw) return { readingText: "", exampleText: "", splitIndex: 0 };
+
+    // Prioritaskan kata "Beispiel" diikuti contoh (0/O)
+    const explicitRegex = /(?:^|\n)[ \t]*Beispiel\b\s*[:\-]?\s*(?:[0O][\.\):]?\s*)?(?=[A-ZÄÖÜ„«»"'])/gi;
+    let lastExplicit = null;
+    let em;
+    while ((em = explicitRegex.exec(raw)) !== null) {
+      lastExplicit = em;
+    }
+    if (lastExplicit) {
+      const idx = lastExplicit.index + (lastExplicit[0].startsWith("\n") ? 1 : 0);
+      const before = raw.slice(0, idx).trim();
+      const example = raw
+        .slice(idx)
+        .replace(/^\s*Beispiel\s*[:\-]?\s*(?:[0O][\.\):]?\s*)?/i, "")
+        .trim();
+      return {
+        readingText: before,
+        exampleText: stripTrailingExamOptionChrome(example, false),
+        splitIndex: idx
+      };
+    }
+
+    // Jika tidak ada kata "Beispiel", cek nomor "0." / "0)" / "0 " hanya di 360 karakter terakhir sebelum soal pertama
+    const tailOffset = Math.max(0, raw.length - 360);
+    const tailSlice = raw.slice(tailOffset);
+    const zeroMatch = tailSlice.match(/(?:^|\n)[ \t]*0[\.\):]?\s+(?=[A-ZÄÖÜ„«»"'])/m);
+    if (zeroMatch && typeof zeroMatch.index === "number") {
+      const idx = tailOffset + zeroMatch.index + (zeroMatch[0].startsWith("\n") ? 1 : 0);
+      const before = raw.slice(0, idx).trim();
+      const example = raw
+        .slice(idx)
+        .replace(/^\s*0[\.\):]?\s*/, "")
+        .trim();
+      return {
+        readingText: before,
+        exampleText: stripTrailingExamOptionChrome(example, false),
+        splitIndex: idx
+      };
+    }
+
+    return { readingText: raw, exampleText: "", splitIndex: raw.length };
+  }
+
+  function parseLesenSectionContent(rawText, sectionId) {
+    const spec = LESEN_SECTION_RANGES[sectionId];
+    const cleaned = cleanOcrBoilerplate(rawText);
+
+    if (!spec) {
+      return {
+        ok: false,
+        sectionId,
+        readingText: cleaned,
+        exampleText: "",
+        questions: {},
+        matchedCount: 0,
+        readingInsertIndex: cleaned.length
+      };
+    }
+
+    if (!cleaned) {
+      return {
+        ok: false,
+        sectionId,
+        readingText: "",
+        exampleText: "",
+        questions: {},
+        matchedCount: 0,
+        readingInsertIndex: 0
+      };
+    }
+
+    const candidates = findCandidateQuestionMarkers(cleaned, spec.min, spec.max);
+    const chain = selectBestAscendingChain(candidates, spec.min, spec.max);
+
+    if (chain.length === 0) {
+      return {
+        ok: true,
+        sectionId,
+        readingText: cleaned,
+        exampleText: "",
+        questions: {},
+        matchedCount: 0,
+        readingInsertIndex: cleaned.length
+      };
+    }
+
+    const firstStart = chain[0].markerStart;
+    const beforeFirstRaw = cleaned.slice(0, firstStart);
+    const beforeFirst = beforeFirstRaw.trim();
+    const { readingText: baseReading, exampleText, splitIndex } = extractBeispielAndReading(beforeFirst);
+    let readingText = baseReading;
+    const leadingTrimOffset = beforeFirstRaw.length - beforeFirstRaw.trimStart().length;
+    const readingInsertIndex = Math.min(firstStart, leadingTrimOffset + splitIndex);
+
+    const questions = {};
+    for (let i = 0; i < chain.length; i += 1) {
+      const cur = chain[i];
+      const next = chain[i + 1];
+      let body = cleaned.slice(cur.contentStart, next ? next.markerStart : cleaned.length).trim();
+
+      // Pada bagian terakhir Teil 3, pisahkan daftar Anzeigen A-J jika muncul setelah soal 19
+      if (!next && spec.hasAnzeigen) {
+        const splitRes = splitTrailingAnzeigenFromLastQuestion(body);
+        body = splitRes.questionBody;
+        if (splitRes.trailingReading) {
+          readingText = readingText
+            ? `${readingText}\n\n${splitRes.trailingReading}`
+            : splitRes.trailingReading;
+        }
+      }
+
+      // Jika pada foto 1 halaman penuh teks bacaan justru berada di bawah soal terakhir (mis. kolom kanan/bawah Teil 1/2/5)
+      if (!next && !spec.hasAnzeigen && sectionId !== "lesen-t4" && readingText.length < 140) {
+        const paraSplit = body.match(/\n{2,}([\s\S]{180,})$/);
+        if (paraSplit) {
+          const cutIdx = body.lastIndexOf(paraSplit[0]);
+          const qOnly = body.slice(0, cutIdx).trim();
+          const trailingProse = paraSplit[1].trim();
+          if (qOnly.length >= 15) {
+            body = qOnly;
+            readingText = readingText ? `${readingText}\n\n${trailingProse}` : trailingProse;
+          }
+        }
+      }
+
+      if (spec.hasAbcOptions) {
+        const splitAbc = splitAbcOptionsFromBody(body);
+        questions[cur.num] = {
+          prompt: stripTrailingExamOptionChrome(splitAbc.prompt, true),
+          options: splitAbc.options
+        };
+      } else {
+        questions[cur.num] = {
+          prompt: stripTrailingExamOptionChrome(body, false),
+          options: null
+        };
+      }
+    }
+
+    return {
+      ok: true,
+      sectionId,
+      readingText: readingText.trim(),
+      exampleText: exampleText.trim(),
+      questions,
+      matchedCount: Object.keys(questions).length,
+      readingInsertIndex,
+      cleanedText: cleaned
+    };
+  }
+
   const exported = {
     EXAM_MODULES,
     GOETHE_SCORE_TABLE,
+    LESEN_SECTION_RANGES,
     getGoetheGrade,
     getModuleQuestions,
     normalizeTokenForQuestion,
     parseAnswerKeyText,
     parseAnswerKeyFromOCR,
+    parseLesenSectionContent,
     parseYouTubeUrl,
     gradeModule
   };

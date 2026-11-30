@@ -37,7 +37,7 @@
       activeView: "lesen",
       theme: "light",
       modules: {
-        lesen: { title: "", mode: "answer", locked: false, answers: {}, keys: {} },
+        lesen: { title: "", mode: "answer", locked: false, answers: {}, keys: {}, sectionsData: {} },
         horen: {
           title: "",
           mode: "answer",
@@ -73,7 +73,8 @@
               : "answer",
             locked: Boolean(parsed.modules?.lesen?.locked),
             answers: parsed.modules?.lesen?.answers || {},
-            keys: parsed.modules?.lesen?.keys || {}
+            keys: parsed.modules?.lesen?.keys || {},
+            sectionsData: parsed.modules?.lesen?.sectionsData || {}
           },
           horen: {
             title: String(parsed.modules?.horen?.title || ""),
@@ -130,6 +131,76 @@
   let cameraStream = null;
   let tesseractPromise = null;
   let ocrBusy = false;
+
+  // Lesen Section Photos & OCR State (gambar terkompresi disimpan di IndexedDB agar tidak membebani localStorage)
+  const PHOTO_DB_NAME = "goethe_b1_photos_v1";
+  const PHOTO_STORE_NAME = "section_photos";
+  let sectionPhotos = {};
+  const sectionScanStatus = {};
+  let activeSectionTarget = { sectionId: "lesen-t1", append: false };
+  let lesenCameraStream = null;
+
+  function openPhotoDb() {
+    if (!window.indexedDB) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      try {
+        const req = window.indexedDB.open(PHOTO_DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(PHOTO_STORE_NAME)) {
+            db.createObjectStore(PHOTO_STORE_NAME);
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+
+  async function saveSectionPhotosToDb(secId, photos) {
+    const db = await openPhotoDb();
+    if (!db) return;
+    try {
+      const tx = db.transaction(PHOTO_STORE_NAME, "readwrite");
+      const store = tx.objectStore(PHOTO_STORE_NAME);
+      if (photos && photos.length > 0) {
+        store.put(photos, secId);
+      } else {
+        store.delete(secId);
+      }
+    } catch (_) {
+      // Abaikan jika IndexedDB tidak tersedia
+    }
+  }
+
+  async function loadAllSectionPhotosFromDb() {
+    const db = await openPhotoDb();
+    if (!db) return;
+    try {
+      const tx = db.transaction(PHOTO_STORE_NAME, "readonly");
+      const store = tx.objectStore(PHOTO_STORE_NAME);
+      const req = store.openCursor();
+      const loaded = {};
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (cursor) {
+          if (Array.isArray(cursor.value)) {
+            loaded[cursor.key] = cursor.value;
+          }
+          cursor.continue();
+        } else {
+          sectionPhotos = loaded;
+          if (Object.keys(loaded).length > 0 && state.activeView === "lesen") {
+            renderExamView();
+          }
+        }
+      };
+    } catch (_) {
+      // Abaikan jika gagal membaca DB
+    }
+  }
 
   // YouTube Player State
   let ytApiPromise = null;
@@ -241,6 +312,18 @@
 
     themeToggleBtn: document.getElementById("theme-toggle-btn"),
     themeIcon: document.getElementById("theme-icon"),
+
+    lesenSectionFileInput: document.getElementById("lesen-section-file-input"),
+    lesenCameraModal: document.getElementById("lesen-camera-modal"),
+    lesenCameraTitle: document.getElementById("lesen-camera-title"),
+    lesenCameraVideo: document.getElementById("lesen-camera-video"),
+    lesenCapturePhotoBtn: document.getElementById("lesen-capture-photo-btn"),
+    lesenCloseCameraBtn: document.getElementById("lesen-close-camera-btn"),
+    lesenCameraCancelBtn: document.getElementById("lesen-camera-cancel-btn"),
+    photoLightbox: document.getElementById("photo-lightbox"),
+    photoLightboxImg: document.getElementById("photo-lightbox-img"),
+    photoLightboxCloseBtn: document.getElementById("photo-lightbox-close-btn"),
+
     toast: document.getElementById("toast")
   };
 
@@ -391,9 +474,9 @@
     return tesseractPromise;
   }
 
-  function drawPreprocessedImage(sourceEl, srcWidth, srcHeight) {
+  function drawPreprocessedImage(sourceEl, srcWidth, srcHeight, opts = {}) {
     const canvas = el.ocrCanvas;
-    const maxDim = 1800;
+    const maxDim = opts.forQuestions ? 2200 : 1800;
     const scale = srcWidth > maxDim ? maxDim / srcWidth : srcWidth < 900 ? Math.min(3, 1400 / srcWidth) : 1;
     const width = Math.max(1, Math.round(srcWidth * scale));
     const height = Math.max(1, Math.round(srcHeight * scale));
@@ -403,10 +486,10 @@
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     ctx.drawImage(sourceEl, 0, 0, width, height);
 
-    // Grayscale + contrast boost untuk membantu pembacaan huruf & angka cetak
+    // Grayscale + contrast boost untuk membantu pembacaan teks/angka cetak
     const imgData = ctx.getImageData(0, 0, width, height);
     const data = imgData.data;
-    const contrast = 1.35;
+    const contrast = opts.forQuestions ? 1.2 : 1.35;
     const intercept = 128 * (1 - contrast);
     for (let i = 0; i < data.length; i += 4) {
       const gray = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
@@ -417,6 +500,90 @@
     }
     ctx.putImageData(imgData, 0, 0);
     return canvas;
+  }
+
+  function createCompressedThumbnail(sourceEl, srcWidth, srcHeight) {
+    const maxDim = 960;
+    const scale = srcWidth > maxDim ? maxDim / srcWidth : 1;
+    const w = Math.max(1, Math.round(srcWidth * scale));
+    const h = Math.max(1, Math.round(srcHeight * scale));
+    const thumbCanvas = document.createElement("canvas");
+    thumbCanvas.width = w;
+    thumbCanvas.height = h;
+    thumbCanvas.getContext("2d").drawImage(sourceEl, 0, 0, w, h);
+    return thumbCanvas.toDataURL("image/jpeg", 0.68);
+  }
+
+  async function recognizeCanvasText(canvas, opts = {}) {
+    const modId = opts.moduleId || "lesen";
+    const purpose = opts.purpose === "questions" ? "questions" : "keys";
+    const onStatus = typeof opts.onStatus === "function" ? opts.onStatus : () => {};
+    const hasServer = await detectLocalServer();
+
+    if (hasServer) {
+      onStatus(
+        purpose === "questions"
+          ? "Membaca teks & soal lewat server lokal..."
+          : "Memindai kunci jawaban lewat server lokal..."
+      );
+      try {
+        const blob = await new Promise((resolve, reject) =>
+          canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Canvas toBlob gagal."))), "image/png")
+        );
+        const form = new FormData();
+        form.append("image", blob, "scan.png");
+        const resp = await fetch(`${window.location.origin}/api/ocr?module=${modId}&purpose=${purpose}`, {
+          method: "POST",
+          body: form
+        });
+        const json = await resp.json();
+        if (!resp.ok || !json.ok) {
+          throw new Error(json.error || `Server error ${resp.status}`);
+        }
+        return {
+          rawText: (json.rawText || "").trim(),
+          serverJson: json
+        };
+      } catch (err) {
+        onStatus(`Server OCR gagal (${err.message}). Mencoba fallback browser...`);
+      }
+    }
+
+    onStatus("Memuat mesin OCR browser...");
+    const Tesseract = await loadTesseract();
+    const primaryLang = purpose === "questions" ? "deu" : "eng";
+    const runTesseract = (lang) =>
+      Tesseract.recognize(canvas, lang, {
+        logger: (info) => {
+          if (info.status === "recognizing text" && typeof info.progress === "number") {
+            const pct = Math.round(info.progress * 100);
+            onStatus(
+              purpose === "questions"
+                ? `Membaca teks soal (${pct}%)...`
+                : `Membaca kunci jawaban (${pct}%)...`
+            );
+          } else if (info.status) {
+            onStatus("Memproses gambar...");
+          }
+        }
+      });
+
+    let result;
+    try {
+      result = await runTesseract(primaryLang);
+    } catch (err) {
+      if (primaryLang !== "eng") {
+        onStatus("Memakai bahasa cadangan (eng)...");
+        result = await runTesseract("eng");
+      } else {
+        throw err;
+      }
+    }
+
+    return {
+      rawText: (result?.data?.text || "").trim(),
+      serverJson: null
+    };
   }
 
   async function runOcrOnCanvas(canvas, previewDataUrl, opts = {}) {
@@ -444,96 +611,48 @@
       }
     };
 
-    const hasServer = await detectLocalServer();
-
-    // Jalur 1: Server OCR lokal (Tesseract offline + Windows OCR merge)
-    if (hasServer) {
-      updateStatus("Memindai kunci jawaban lewat server lokal...", "");
-      try {
-        const blob = await new Promise((resolve, reject) =>
-          canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Canvas toBlob gagal."))), "image/png")
-        );
-        const form = new FormData();
-        form.append("image", blob, "scan.png");
-        const resp = await fetch(`${window.location.origin}/api/ocr?module=${modId}`, {
-          method: "POST",
-          body: form
-        });
-        const json = await resp.json();
-
-        if (!resp.ok || !json.ok) {
-          throw new Error(json.error || `Server error ${resp.status}`);
-        }
-
-        if (el.pasteKeyTextarea) {
-          el.pasteKeyTextarea.value = json.rawText || "";
-        }
-
-        if (json.matchedCount > 0) {
-          state.modules[modId].keys = { ...state.modules[modId].keys, ...json.keys };
-          saveState();
-          renderApp();
-          updateStatus(
-            `✓ Berhasil membaca ${json.matchedCount} dari 30 kunci jawaban & otomatis masuk ke sistem!`,
-            "ok"
-          );
-          if (showInKeyCard) {
-            el.pasteFeedback.textContent = `${json.matchedCount} kunci otomatis terisi dari gambar.`;
-            el.pasteFeedback.className = "paste-feedback is-ok";
-          }
-          showToast(`${json.matchedCount} kunci otomatis terisi!`);
-        } else {
-          updateStatus(
-            "Gambar terbaca, tetapi daftar kunci 1–30 belum terdeteksi jelas. Coba ulangi atau koreksi di tab Kunci Jawaban.",
-            "err"
-          );
-          if (showInKeyCard) {
-            el.pasteFeedback.textContent = "Edit teks OCR di atas lalu klik Terapkan Kunci.";
-            el.pasteFeedback.className = "paste-feedback is-err";
-          }
-        }
-        ocrBusy = false;
-        return;
-      } catch (err) {
-        updateStatus(`Server OCR gagal (${err.message}). Mencoba fallback browser...`, "");
-      }
-    }
-
-    // Jalur 2: Tesseract.js dari CDN (jika website dibuka secara statis online)
-    updateStatus("Memuat mesin OCR browser...", "");
     try {
-      const Tesseract = await loadTesseract();
-      const result = await Tesseract.recognize(canvas, "eng", {
-        logger: (info) => {
-          if (info.status === "recognizing text" && typeof info.progress === "number") {
-            updateStatus(`Membaca kunci jawaban (${Math.round(info.progress * 100)}%)...`, "");
-          } else if (info.status) {
-            updateStatus("Memproses gambar...", "");
-          }
-        }
+      const { rawText, serverJson } = await recognizeCanvasText(canvas, {
+        moduleId: modId,
+        purpose: "keys",
+        onStatus: (msg) => updateStatus(msg, "")
       });
 
-      const rawText = (result?.data?.text || "").trim();
-      el.pasteKeyTextarea.value = rawText;
+      if (el.pasteKeyTextarea) {
+        el.pasteKeyTextarea.value = rawText;
+      }
 
-      const parsed = Data.parseAnswerKeyFromOCR(rawText, modId);
+      const parsed =
+        serverJson && typeof serverJson.matchedCount === "number"
+          ? {
+              ok: serverJson.matchedCount > 0,
+              matchedCount: serverJson.matchedCount,
+              keys: serverJson.keys || {},
+              error: ""
+            }
+          : Data.parseAnswerKeyFromOCR(rawText, modId);
+
       if (parsed.matchedCount > 0) {
         state.modules[modId].keys = { ...state.modules[modId].keys, ...parsed.keys };
         saveState();
         renderApp();
         updateStatus(
-          `✓ Berhasil mengisi ${parsed.matchedCount} dari 30 kunci jawaban!`,
+          `✓ Berhasil membaca ${parsed.matchedCount} dari 30 kunci jawaban & otomatis masuk ke sistem!`,
           "ok"
         );
         if (showInKeyCard) {
-          el.pasteFeedback.textContent = `${parsed.matchedCount} kunci otomatis terisi dari foto.`;
+          el.pasteFeedback.textContent = `${parsed.matchedCount} kunci otomatis terisi dari gambar.`;
           el.pasteFeedback.className = "paste-feedback is-ok";
         }
         showToast(`${parsed.matchedCount} kunci otomatis terisi!`);
       } else {
-        updateStatus(parsed.error || "Kunci jawaban belum terdeteksi. Edit teks di kotak Kunci Jawaban.", "err");
+        updateStatus(
+          parsed.error ||
+            "Gambar terbaca, tetapi daftar kunci 1–30 belum terdeteksi jelas. Koreksi di tab Kunci Jawaban.",
+          "err"
+        );
         if (showInKeyCard) {
-          el.pasteFeedback.textContent = "Teks mentah ada di atas; perbaiki lalu klik Terapkan Kunci.";
+          el.pasteFeedback.textContent = "Edit teks OCR di atas lalu klik Terapkan Kunci.";
           el.pasteFeedback.className = "paste-feedback is-err";
         }
       }
@@ -547,6 +666,256 @@
     } finally {
       ocrBusy = false;
     }
+  }
+
+  // Lesen Per-Teil Photo Upload, Camera & Text Split Helpers
+  function setSectionScanStatus(secId, text, tone) {
+    sectionScanStatus[secId] = text ? { text, tone: tone || "" } : null;
+    const statusEl = el.questionsContainer.querySelector(`[data-section-status="${secId}"]`);
+    if (statusEl) {
+      statusEl.textContent = text || "";
+      statusEl.className = `teil-import-status${tone === "ok" ? " is-ok" : tone === "err" ? " is-err" : ""}`;
+      statusEl.classList.toggle("is-hidden", !text);
+    }
+  }
+
+  function applyLesenSectionTexts(secId, pageTexts, newThumbs, appendMode) {
+    const cleanPages = pageTexts.map((t) => String(t || "").trim()).filter(Boolean);
+    const prev = state.modules.lesen.sectionsData[secId] || {};
+
+    // Pisahkan halaman murni teks bacaan (0 nomor soal) agar selalu berada di bagian atas sebelum daftar soal
+    const pureTextPages = [];
+    const questionPages = [];
+    for (const page of cleanPages) {
+      const probe = Data.parseLesenSectionContent(page, secId);
+      if (probe.matchedCount === 0) {
+        pureTextPages.push(page);
+      } else {
+        questionPages.push(page);
+      }
+    }
+    const orderedNewBlock = [...pureTextPages, ...questionPages].join("\n\n").trim();
+
+    let combinedRaw = orderedNewBlock;
+    if (appendMode && prev.rawText) {
+      const prevProbe = Data.parseLesenSectionContent(prev.rawText, secId);
+      if (prevProbe.matchedCount > 0 && questionPages.length === 0 && pureTextPages.length > 0) {
+        if (prevProbe.readingText && prevProbe.readingText.length >= 80 && prevProbe.cleanedText) {
+          // Sisipkan halaman bacaan tambahan tepat setelah teks bacaan yang sudah ada (tetap di atas soal/contoh)
+          const idx = prevProbe.readingInsertIndex;
+          const head = prevProbe.cleanedText.slice(0, idx).trim();
+          const tail = prevProbe.cleanedText.slice(idx).trim();
+          combinedRaw = [head, orderedNewBlock, tail].filter(Boolean).join("\n\n");
+        } else {
+          // User baru menambahkan foto teks bacaan setelah foto soal: taruh teks bacaan di atas
+          combinedRaw = `${orderedNewBlock}\n\n${prev.rawText}`;
+        }
+      } else {
+        combinedRaw = `${prev.rawText}\n\n${orderedNewBlock}`;
+      }
+    }
+
+    const parsed = Data.parseLesenSectionContent(combinedRaw, secId);
+    state.modules.lesen.sectionsData[secId] = {
+      rawText: combinedRaw,
+      readingText: parsed.readingText,
+      exampleText: parsed.exampleText,
+      questions: parsed.questions,
+      readingCollapsed: false,
+      photosVisible: Boolean(prev.photosVisible),
+      editOpen: false
+    };
+
+    const existingPhotos = appendMode ? sectionPhotos[secId] || [] : [];
+    const mergedPhotos = [...existingPhotos, ...(newThumbs || [])].slice(0, 8);
+    sectionPhotos[secId] = mergedPhotos;
+    saveSectionPhotosToDb(secId, mergedPhotos);
+
+    saveState();
+
+    if (parsed.matchedCount > 0 && parsed.readingText) {
+      setSectionScanStatus(
+        secId,
+        `✓ Teks bacaan ditempatkan di atas & ${parsed.matchedCount} soal otomatis dibagi per nomor.`,
+        "ok"
+      );
+      showToast(`${parsed.matchedCount} soal & teks atas siap!`);
+    } else if (parsed.matchedCount > 0) {
+      setSectionScanStatus(
+        secId,
+        `✓ ${parsed.matchedCount} soal dibagi per nomor. Klik '➕ Tambah Halaman' jika teks bacaan ada di foto lain.`,
+        "ok"
+      );
+      showToast(`${parsed.matchedCount} soal dibagi per nomor!`);
+    } else if (parsed.readingText) {
+      setSectionScanStatus(
+        secId,
+        "✓ Teks bacaan tersimpan di atas. Klik '➕ Tambah Halaman' untuk foto daftar soalnya.",
+        "ok"
+      );
+      showToast("Teks bacaan tersimpan di bagian atas!");
+    } else {
+      setSectionScanStatus(
+        secId,
+        "Teks belum terbaca jelas. Coba foto ulang lebih dekat atau klik 'Edit Teks'.",
+        "err"
+      );
+    }
+
+    renderExamView();
+  }
+
+  function loadImageFileToCanvases(file, forQuestions) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result || "");
+        const img = new Image();
+        img.onload = () => {
+          const thumbDataUrl = createCompressedThumbnail(img, img.naturalWidth, img.naturalHeight);
+          const ocrCanvas = drawPreprocessedImage(img, img.naturalWidth, img.naturalHeight, { forQuestions });
+          resolve({ ocrCanvas, thumbDataUrl });
+        };
+        img.onerror = () => reject(new Error("File gambar tidak bisa dibaca."));
+        img.src = dataUrl;
+      };
+      reader.onerror = () => reject(new Error("Gagal membaca file gambar."));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function processLesenFiles(files, secId, appendMode) {
+    if (ocrBusy) {
+      showToast("Proses scan sebelumnya masih berjalan...");
+      return;
+    }
+    if (!files || files.length === 0) return;
+
+    ocrBusy = true;
+    const fileList = Array.from(files);
+    const pageTexts = [];
+    const thumbs = [];
+
+    try {
+      for (let i = 0; i < fileList.length; i += 1) {
+        const pagePrefix = fileList.length > 1 ? `[Foto ${i + 1}/${fileList.length}] ` : "";
+        setSectionScanStatus(secId, `${pagePrefix}Menyiapkan gambar...`, "");
+        const { ocrCanvas, thumbDataUrl } = await loadImageFileToCanvases(fileList[i], true);
+        thumbs.push(thumbDataUrl);
+
+        const { rawText } = await recognizeCanvasText(ocrCanvas, {
+          moduleId: "lesen",
+          purpose: "questions",
+          onStatus: (msg) => setSectionScanStatus(secId, `${pagePrefix}${msg}`, "")
+        });
+        if (rawText) pageTexts.push(rawText);
+      }
+
+      if (pageTexts.length === 0) {
+        // Tetap simpan foto agar user bisa melihat foto asli di atas soal walau teks kosong
+        applyLesenSectionTexts(secId, [""], thumbs, appendMode);
+      } else {
+        applyLesenSectionTexts(secId, pageTexts, thumbs, appendMode);
+      }
+    } catch (err) {
+      const isFileProto = window.location.protocol === "file:";
+      const msg = isFileProto
+        ? "OCR gagal pada mode file://. Jalankan server lokal (mulai.bat)."
+        : err?.message || "Gagal memindai foto soal.";
+      setSectionScanStatus(secId, msg, "err");
+      showToast("Gagal memindai foto soal.");
+    } finally {
+      ocrBusy = false;
+    }
+  }
+
+  async function processLesenSingleSource(sourceEl, width, height, secId, appendMode) {
+    if (ocrBusy) {
+      showToast("Proses scan sebelumnya masih berjalan...");
+      return;
+    }
+    ocrBusy = true;
+    try {
+      setSectionScanStatus(secId, "Menyiapkan gambar...", "");
+      const thumbDataUrl = createCompressedThumbnail(sourceEl, width, height);
+      const ocrCanvas = drawPreprocessedImage(sourceEl, width, height, { forQuestions: true });
+      const { rawText } = await recognizeCanvasText(ocrCanvas, {
+        moduleId: "lesen",
+        purpose: "questions",
+        onStatus: (msg) => setSectionScanStatus(secId, msg, "")
+      });
+      applyLesenSectionTexts(secId, [rawText], [thumbDataUrl], appendMode);
+    } catch (err) {
+      setSectionScanStatus(secId, err?.message || "Gagal memindai foto soal.", "err");
+      showToast("Gagal memindai foto soal.");
+    } finally {
+      ocrBusy = false;
+    }
+  }
+
+  function stopLesenCamera() {
+    if (lesenCameraStream) {
+      lesenCameraStream.getTracks().forEach((t) => t.stop());
+      lesenCameraStream = null;
+    }
+    if (el.lesenCameraVideo) el.lesenCameraVideo.srcObject = null;
+    if (el.lesenCameraModal) el.lesenCameraModal.classList.add("is-hidden");
+  }
+
+  async function openLesenSectionCamera(secId, appendMode) {
+    activeSectionTarget = { sectionId: secId, append: appendMode };
+    const sec = Data.EXAM_MODULES.lesen.sections.find((s) => s.id === secId);
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      el.lesenSectionFileInput.removeAttribute("multiple");
+      el.lesenSectionFileInput.setAttribute("capture", "environment");
+      el.lesenSectionFileInput.click();
+      return;
+    }
+
+    try {
+      stopCamera();
+      stopLesenCamera();
+      lesenCameraStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1440 } },
+        audio: false
+      });
+      el.lesenCameraTitle.textContent = `Foto Soal — ${sec ? sec.title : secId}`;
+      el.lesenCameraVideo.srcObject = lesenCameraStream;
+      el.lesenCameraModal.classList.remove("is-hidden");
+    } catch (_) {
+      showToast("Membuka pemilih foto / kamera perangkat...");
+      el.lesenSectionFileInput.removeAttribute("capture");
+      el.lesenSectionFileInput.click();
+    }
+  }
+
+  function captureLesenFromCamera() {
+    if (!lesenCameraStream || !el.lesenCameraVideo.videoWidth) {
+      showToast("Kamera belum siap.");
+      return;
+    }
+    const w = el.lesenCameraVideo.videoWidth;
+    const h = el.lesenCameraVideo.videoHeight;
+    const snapCanvas = document.createElement("canvas");
+    snapCanvas.width = w;
+    snapCanvas.height = h;
+    snapCanvas.getContext("2d").drawImage(el.lesenCameraVideo, 0, 0, w, h);
+
+    const { sectionId, append } = activeSectionTarget;
+    stopLesenCamera();
+    processLesenSingleSource(snapCanvas, w, h, sectionId, append);
+  }
+
+  function openPhotoLightbox(src) {
+    if (!src) return;
+    el.photoLightboxImg.src = src;
+    el.photoLightbox.classList.remove("is-hidden");
+  }
+
+  function closePhotoLightbox() {
+    el.photoLightbox.classList.add("is-hidden");
+    el.photoLightboxImg.src = "";
   }
 
   async function openCamera() {
@@ -632,11 +1001,15 @@
       rawCanvas.getContext("2d").drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
       const previewUrl = rawCanvas.toDataURL("image/png");
 
-      const ocrCanvas = drawPreprocessedImage(rawCanvas, sw, sh);
       stream.getTracks().forEach((t) => t.stop());
       stream = null;
 
-      await runOcrOnCanvas(ocrCanvas, previewUrl, opts);
+      if (typeof opts.onCaptured === "function") {
+        await opts.onCaptured(rawCanvas, sw, sh);
+      } else {
+        const ocrCanvas = drawPreprocessedImage(rawCanvas, sw, sh);
+        await runOcrOnCanvas(ocrCanvas, previewUrl, opts);
+      }
     } catch (err) {
       if (stream) stream.getTracks().forEach((t) => t.stop());
       if (err?.name !== "AbortError" && err?.name !== "NotAllowedError") {
@@ -1108,6 +1481,142 @@
     return "q-options q-options--binary";
   }
 
+  function formatReadingParagraphsHtml(text) {
+    return String(text || "")
+      .split(/\n{2,}/)
+      .map((para) => para.trim())
+      .filter(Boolean)
+      .map((para) => `<p>${escapeHtml(para).replace(/\n/g, "<br>")}</p>`)
+      .join("");
+  }
+
+  function renderLesenImportBarHtml(sec, secData, hasImported) {
+    const status = sectionScanStatus[sec.id];
+    const statusClass = status
+      ? `teil-import-status${status.tone === "ok" ? " is-ok" : status.tone === "err" ? " is-err" : ""}`
+      : "teil-import-status is-hidden";
+
+    return `
+      <div class="teil-import-bar" data-teil-import="${sec.id}">
+        <div class="teil-import-top">
+          <span class="teil-import-hint">📷 Masukkan foto soal ${escapeHtml(sec.shortTitle)} (teks + soal)</span>
+          <div class="teil-import-actions">
+            <button type="button" class="btn-sm btn-secondary" data-section-action="camera" data-section-id="${sec.id}">
+              📷 Kamera
+            </button>
+            <button type="button" class="btn-sm btn-secondary" data-section-action="upload" data-section-id="${sec.id}">
+              🖼️ Upload Foto
+            </button>
+            ${
+              canScreenCapture
+                ? `<button type="button" class="btn-sm btn-secondary" data-section-action="screen" data-section-id="${sec.id}">
+                     📸 Scan Layar
+                   </button>`
+                : ""
+            }
+            ${
+              hasImported
+                ? `<button type="button" class="btn-sm btn-primary-soft" data-section-action="append" data-section-id="${sec.id}">
+                     ➕ Tambah Halaman
+                   </button>`
+                : ""
+            }
+            <button type="button" class="btn-sm btn-ghost" data-section-action="toggle-edit" data-section-id="${sec.id}">
+              ✏️ ${secData?.editOpen ? "Tutup Edit" : hasImported ? "Edit Teks" : "Tempel Teks"}
+            </button>
+            ${
+              hasImported
+                ? `<button type="button" class="btn-sm btn-danger-soft" data-section-action="clear" data-section-id="${sec.id}">
+                     Hapus Soal
+                   </button>`
+                : ""
+            }
+          </div>
+        </div>
+        <div class="${statusClass}" data-section-status="${sec.id}" role="status" aria-live="polite">${
+          status ? escapeHtml(status.text) : ""
+        }</div>
+      </div>
+    `;
+  }
+
+  function renderLesenEditBoxHtml(sec, secData) {
+    if (!secData?.editOpen) return "";
+    return `
+      <div class="teil-edit-box">
+        <label class="field-label" for="edit-textarea-${sec.id}">
+          Teks hasil scan / tempel manual soal ${escapeHtml(sec.title)} (sistem akan memisahkan teks atas &amp; nomor soal otomatis):
+        </label>
+        <textarea
+          id="edit-textarea-${sec.id}"
+          class="textarea-input"
+          rows="5"
+          data-section-textarea="${sec.id}"
+          placeholder="Tempel teks bacaan dan soal bernomor (${sec.questions[0].number}..${sec.questions[sec.questions.length - 1].number}) di sini..."
+        >${escapeHtml(secData.rawText || "")}</textarea>
+        <div class="teil-edit-actions">
+          <button type="button" class="btn-sm btn-primary" data-section-action="apply-edit" data-section-id="${sec.id}">
+            Bagi Soal Otomatis
+          </button>
+          <button type="button" class="btn-sm btn-outline" data-section-action="toggle-edit" data-section-id="${sec.id}">
+            Tutup
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderLesenReadingBoxHtml(sec, secData, photos) {
+    const hasReading = Boolean(secData?.readingText);
+    const hasExample = Boolean(secData?.exampleText);
+    const hasPhotos = photos && photos.length > 0;
+    if (!hasReading && !hasExample && !hasPhotos) return "";
+
+    const readingCollapsed = Boolean(secData?.readingCollapsed);
+    const photosVisible = Boolean(secData?.photosVisible) || (!hasReading && !hasExample && hasPhotos);
+
+    return `
+      <div class="teil-reading-box">
+        <div class="teil-reading-header">
+          <span class="teil-reading-badge">📖 Teks Bacaan — ${escapeHtml(sec.shortTitle)}</span>
+          <div class="teil-reading-tools">
+            ${
+              hasReading
+                ? `<button type="button" class="btn-icon-text" data-section-action="toggle-reading" data-section-id="${sec.id}">
+                     ${readingCollapsed ? "Tampilkan Teks" : "Sembunyikan Teks"}
+                   </button>`
+                : ""
+            }
+            ${
+              hasPhotos
+                ? `<button type="button" class="btn-icon-text" data-section-action="toggle-photos" data-section-id="${sec.id}">
+                     🖼️ ${photosVisible ? "Tutup Foto" : `Lihat Foto (${photos.length})`}
+                   </button>`
+                : ""
+            }
+          </div>
+        </div>
+        ${hasReading && !readingCollapsed ? `<div class="teil-reading-body">${formatReadingParagraphsHtml(secData.readingText)}</div>` : ""}
+        ${hasExample ? `<div class="teil-example-box"><strong>Contoh (0):</strong> ${escapeHtml(secData.exampleText)}</div>` : ""}
+        ${
+          hasPhotos && photosVisible
+            ? `<div class="teil-photos-strip">
+                 ${photos
+                   .map(
+                     (url, idx) => `
+                   <button type="button" class="teil-photo-thumb-btn" data-lightbox-src="${escapeHtml(url)}" title="Perbesar foto halaman ${idx + 1}">
+                     <img src="${escapeHtml(url)}" alt="Foto ${escapeHtml(sec.shortTitle)} halaman ${idx + 1}" class="teil-photo-thumb" />
+                   </button>
+                 `
+                   )
+                   .join("")}
+               </div>`
+            : ""
+        }
+      </div>
+    `;
+  }
+
   function renderExamView() {
     const modId = getActiveModuleId();
     const mod = Data.EXAM_MODULES[modId];
@@ -1170,6 +1679,7 @@
 
     // Questions sections
     const isAnswerLocked = modState.mode === "answer" && modState.locked;
+    const isLesen = modId === "lesen";
     const sectionsHtml = mod.sections
       .map((sec) => {
         const secReport = report.sectionBreakdown.find((s) => s.id === sec.id);
@@ -1180,17 +1690,30 @@
           badgeText = `${secReport.correct}/${secReport.total} benar`;
         }
 
+        const secData = isLesen ? modState.sectionsData?.[sec.id] || null : null;
+        const secPhotos = isLesen ? sectionPhotos[sec.id] || [] : [];
+        const hasImported = Boolean(
+          secData &&
+            (secData.readingText ||
+              secData.exampleText ||
+              (secData.questions && Object.keys(secData.questions).length > 0))
+        ) || secPhotos.length > 0;
+
         const rowsHtml = sec.questions
           .map((q) => {
             const userAns = modState.answers[q.number] || null;
             const keyAns = modState.keys[q.number] || null;
             const itemResult = report.itemResults[q.number];
             const { rowClass, tagHtml } = getQuestionRowStatus(itemResult, modState.mode);
+            const qImport = isLesen && secData?.questions ? secData.questions[q.number] : null;
+            const hasRichOptions = Boolean(q.type === "ABC" && qImport?.options);
+            const hasRichRow = Boolean(qImport && (qImport.prompt || hasRichOptions));
 
             const optionsHtml = q.options
               .map((opt) => {
                 const classes = ["opt-btn"];
                 if (opt.value === "0 (NONE)") classes.push("opt-btn--none");
+                if (hasRichOptions) classes.push("opt-btn--rich");
 
                 let pressed = false;
                 if (modState.mode === "answer") {
@@ -1218,6 +1741,11 @@
                 }
 
                 const disabledAttr = modState.mode === "result" || isAnswerLocked ? "disabled" : "";
+                const richOptText = hasRichOptions ? qImport.options[opt.value] : null;
+                const btnContent = richOptText
+                  ? `<span class="opt-badge">${escapeHtml(opt.short)}</span><span class="opt-text-body">${escapeHtml(richOptText)}</span>`
+                  : escapeHtml(opt.short);
+
                 return `
                   <button
                     type="button"
@@ -1226,7 +1754,7 @@
                     data-val="${escapeHtml(opt.value)}"
                     aria-pressed="${pressed}"
                     ${disabledAttr}
-                  >${escapeHtml(opt.short)}</button>
+                  >${btnContent}</button>
                 `;
               })
               .join("");
@@ -1240,8 +1768,12 @@
                 ? "A–J / 0"
                 : "A / B / C";
 
+            const gridClass = hasRichOptions
+              ? "q-options q-options--abc q-options--abc-rich"
+              : getOptionGridClass(q);
+
             return `
-              <div class="question-row ${rowClass}" data-question-row="${q.number}">
+              <div class="question-row ${hasRichRow ? "question-row--rich" : ""} ${rowClass}" data-question-row="${q.number}">
                 <div class="q-top">
                   <div class="q-num-group">
                     <span class="q-num">${q.number}</span>
@@ -1249,13 +1781,24 @@
                   </div>
                   ${tagHtml}
                 </div>
-                <div class="${getOptionGridClass(q)}" role="group" aria-label="Soal nomor ${q.number}">
+                ${qImport?.prompt ? `<div class="q-prompt-text">${escapeHtml(qImport.prompt)}</div>` : ""}
+                <div class="${gridClass}" role="group" aria-label="Soal nomor ${q.number}">
                   ${optionsHtml}
                 </div>
               </div>
             `;
           })
           .join("");
+
+        const importBarHtml =
+          isLesen && modState.mode === "answer" && !modState.locked
+            ? renderLesenImportBarHtml(sec, secData, hasImported)
+            : "";
+        const editBoxHtml =
+          isLesen && modState.mode === "answer" && !modState.locked
+            ? renderLesenEditBoxHtml(sec, secData)
+            : "";
+        const readingBoxHtml = isLesen ? renderLesenReadingBoxHtml(sec, secData, secPhotos) : "";
 
         return `
           <article id="section-${sec.id}" class="card teil-card">
@@ -1266,6 +1809,9 @@
               </div>
               <span class="teil-badge">${badgeText}</span>
             </div>
+            ${importBarHtml}
+            ${editBoxHtml}
+            ${readingBoxHtml}
             <div class="question-list">${rowsHtml}</div>
           </article>
         `;
@@ -1432,6 +1978,7 @@
       renderExamView();
     } else {
       stopCamera();
+      stopLesenCamera();
       pauseYouTubeIfPlaying();
       if (state.activeView === "tabel") {
         renderScoreTable();
@@ -1714,8 +2261,80 @@
     el.pasteKeyCard.scrollIntoView({ behavior: "smooth", block: "start" });
   });
 
-  // Option selection delegation
+  // Option selection & Lesen section actions delegation
   el.questionsContainer.addEventListener("click", (e) => {
+    const lightboxBtn = e.target.closest("[data-lightbox-src]");
+    if (lightboxBtn) {
+      openPhotoLightbox(lightboxBtn.dataset.lightboxSrc);
+      return;
+    }
+
+    const secActionBtn = e.target.closest("[data-section-action]");
+    if (secActionBtn) {
+      const action = secActionBtn.dataset.sectionAction;
+      const secId = secActionBtn.dataset.sectionId;
+      const lesenState = state.modules.lesen;
+      const prev = lesenState.sectionsData[secId] || {};
+
+      if (action === "camera") {
+        openLesenSectionCamera(secId, false);
+      } else if (action === "upload" || action === "append") {
+        activeSectionTarget = { sectionId: secId, append: action === "append" };
+        el.lesenSectionFileInput.setAttribute("multiple", "");
+        el.lesenSectionFileInput.removeAttribute("capture");
+        el.lesenSectionFileInput.click();
+      } else if (action === "screen") {
+        const hasExisting = Boolean(prev.rawText);
+        captureScreenAndScan({
+          forQuestions: true,
+          onCaptured: (canvas, w, h) => processLesenSingleSource(canvas, w, h, secId, hasExisting)
+        });
+      } else if (action === "toggle-edit") {
+        lesenState.sectionsData[secId] = {
+          rawText: prev.rawText || "",
+          readingText: prev.readingText || "",
+          exampleText: prev.exampleText || "",
+          questions: prev.questions || {},
+          readingCollapsed: Boolean(prev.readingCollapsed),
+          photosVisible: Boolean(prev.photosVisible),
+          editOpen: !prev.editOpen
+        };
+        saveState();
+        renderExamView();
+      } else if (action === "apply-edit") {
+        const textarea = el.questionsContainer.querySelector(`[data-section-textarea="${secId}"]`);
+        const editedText = textarea ? textarea.value : "";
+        applyLesenSectionTexts(secId, [editedText], sectionPhotos[secId] || [], false);
+      } else if (action === "clear") {
+        const sec = Data.EXAM_MODULES.lesen.sections.find((s) => s.id === secId);
+        if (!window.confirm(`Hapus foto dan teks soal hasil scan untuk ${sec ? sec.title : secId}?`)) {
+          return;
+        }
+        delete lesenState.sectionsData[secId];
+        delete sectionPhotos[secId];
+        saveSectionPhotosToDb(secId, []);
+        setSectionScanStatus(secId, "", "");
+        saveState();
+        renderExamView();
+        showToast("Teks & foto soal pada bagian ini dihapus.");
+      } else if (action === "toggle-reading") {
+        lesenState.sectionsData[secId] = {
+          ...prev,
+          readingCollapsed: !prev.readingCollapsed
+        };
+        saveState();
+        renderExamView();
+      } else if (action === "toggle-photos") {
+        lesenState.sectionsData[secId] = {
+          ...prev,
+          photosVisible: !prev.photosVisible
+        };
+        saveState();
+        renderExamView();
+      }
+      return;
+    }
+
     const btn = e.target.closest(".opt-btn");
     if (!btn || btn.disabled) return;
 
@@ -1737,6 +2356,16 @@
     saveState();
     updateNavCounts();
     renderExamView();
+  });
+
+  // Sinkronkan ketikan user di edit textarea agar tidak hilang saat render ulang
+  el.questionsContainer.addEventListener("input", (e) => {
+    const ta = e.target.closest("[data-section-textarea]");
+    if (!ta) return;
+    const secId = ta.dataset.sectionTextarea;
+    if (state.modules.lesen.sectionsData[secId]) {
+      state.modules.lesen.sectionsData[secId].rawText = ta.value;
+    }
   });
 
   // Result inline actions
@@ -1894,6 +2523,31 @@
     saveState();
   });
 
+  // Lesen section photo input, camera modal & lightbox handlers
+  el.lesenSectionFileInput.addEventListener("change", (e) => {
+    el.lesenSectionFileInput.removeAttribute("capture");
+    el.lesenSectionFileInput.setAttribute("multiple", "");
+    const files = e.target.files;
+    if (files && files.length > 0) {
+      processLesenFiles(files, activeSectionTarget.sectionId, activeSectionTarget.append);
+    }
+    e.target.value = "";
+  });
+
+  el.lesenCapturePhotoBtn.addEventListener("click", captureLesenFromCamera);
+  el.lesenCloseCameraBtn.addEventListener("click", stopLesenCamera);
+  el.lesenCameraCancelBtn.addEventListener("click", stopLesenCamera);
+  el.photoLightboxCloseBtn.addEventListener("click", closePhotoLightbox);
+  el.photoLightbox.addEventListener("click", (e) => {
+    if (e.target === el.photoLightbox) closePhotoLightbox();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (!el.photoLightbox.classList.contains("is-hidden")) closePhotoLightbox();
+      if (!el.lesenCameraModal.classList.contains("is-hidden")) stopLesenCamera();
+    }
+  });
+
   // Init
   el.ytScanScreenBtn.classList.toggle("is-hidden", !canScreenCapture);
   el.ytDockScanBtn.classList.toggle("is-hidden", !canScreenCapture);
@@ -1905,4 +2559,5 @@
   applyTheme(state.theme);
   renderTimer();
   renderApp();
+  loadAllSectionPhotosFromDb();
 })();

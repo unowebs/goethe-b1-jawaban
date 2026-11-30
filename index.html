@@ -552,6 +552,44 @@
       </div>
     </div>
 
+    <!-- Hidden File Input & Modals for Lesen Question Photos -->
+    <input
+      type="file"
+      id="lesen-section-file-input"
+      accept="image/*"
+      multiple
+      class="sr-only"
+    />
+
+    <div id="lesen-camera-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="lesen-camera-title">
+      <div class="card modal-card">
+        <div class="modal-header">
+          <h2 id="lesen-camera-title" class="section-subtitle">Foto Soal Lesen</h2>
+          <button type="button" id="lesen-close-camera-btn" class="btn-sm btn-ghost" aria-label="Tutup kamera">
+            ✕ Tutup
+          </button>
+        </div>
+        <video id="lesen-camera-video" class="camera-video" autoplay playsinline muted></video>
+        <div class="camera-controls">
+          <button type="button" id="lesen-capture-photo-btn" class="btn btn-primary">
+            📸 Ambil Foto &amp; Scan Soal
+          </button>
+          <button type="button" id="lesen-camera-cancel-btn" class="btn btn-outline">
+            Batal
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="photo-lightbox" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-label="Pratinjau foto soal">
+      <div class="lightbox-inner">
+        <button type="button" id="photo-lightbox-close-btn" class="btn btn-secondary lightbox-close-btn">
+          ✕ Tutup Foto
+        </button>
+        <img id="photo-lightbox-img" class="lightbox-img" alt="Foto soal Lesen ukuran penuh" />
+      </div>
+    </div>
+
     <!-- Toast Notification -->
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </div>
